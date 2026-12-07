@@ -939,6 +939,14 @@ pub async fn generate_job_output(
             content_type: "video/mp4",
             kind: "video",
         }),
+        JobKind::Speech => {
+            crate::resident_video::close().await;
+            Ok(GeneratedOutput {
+                path: generate_speech(req, out_dir, job_id).await?,
+                content_type: "audio/wav",
+                kind: "speech",
+            })
+        }
     }
 }
 
@@ -1057,16 +1065,171 @@ pub async fn generate_music(req: &JobRequest, out_dir: &Path, job_id: &str) -> R
     if let Some(seed) = req.seed {
         cmd.arg("--seed").arg(seed.to_string());
     }
-    if let Some(lyrics) = req.lyrics.as_deref() {
-        if !lyrics.trim().is_empty() {
-            cmd.arg("--lyrics").arg(lyrics);
-        }
+    let has_lyrics = req
+        .lyrics
+        .as_deref()
+        .is_some_and(|lyrics| !lyrics.trim().is_empty());
+    if let Some(lyrics) = req.lyrics.as_deref().filter(|_| has_lyrics) {
+        cmd.arg("--lyrics").arg(lyrics);
+    }
+    if req.instrumental && !has_lyrics {
+        cmd.arg("--instrumental");
     }
 
     let output = cmd.output().await?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(anyhow!("mere.run music generate failed: {}", stderr.trim()));
+    }
+    if !out_path.exists() {
+        return Err(anyhow!(
+            "mere.run reported success but produced no file at {out_path:?}"
+        ));
+    }
+    Ok(out_path)
+}
+
+/// DRAMA-3 by id, or a local export of it passed as a path.
+fn is_drama_speech_model(model: &str) -> bool {
+    let name = model.trim().to_ascii_lowercase();
+    name.match_indices("drama-3").any(|(at, found)| {
+        let before = name[..at].chars().last();
+        let after = name[at + found.len()..].chars().next();
+        let edge = |c: Option<char>| c.is_none_or(|c| matches!(c, '/' | '_' | '-'));
+        edge(before) && edge(after)
+    })
+}
+
+/// Models whose sampling seed `speech synthesize` honours.
+fn speech_model_takes_seed(model: &str) -> bool {
+    is_drama_speech_model(model)
+        || model.starts_with("speech-tts-breeze")
+        || model.starts_with("speech-tts-phonon")
+}
+
+/// DRAMA-3 names its speaker inline; text that already does is left alone.
+fn drama_speaker_text(text: &str) -> String {
+    let tagged = text.match_indices("<|speaker:").any(|(at, found)| {
+        let rest = &text[at + found.len()..];
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        digits > 0 && rest[digits..].starts_with("|>")
+    });
+    if tagged {
+        text.to_string()
+    } else {
+        format!("<|speaker:0|> {text}")
+    }
+}
+
+/// Build the `mere.run speech synthesize` argument list for a speech job.
+/// DRAMA-3 takes no voice description or language: the line carries a speaker
+/// tag, and a reference clip or a seed keeps the voice. Other models take the
+/// written voice direction and language as before.
+fn build_speech_args(
+    req: &JobRequest,
+    model: &str,
+    out_path: &Path,
+    ref_audio: Option<&Path>,
+) -> Vec<std::ffi::OsString> {
+    let drama = is_drama_speech_model(model);
+    let text = if drama {
+        drama_speaker_text(&req.prompt)
+    } else {
+        req.prompt.clone()
+    };
+    let mut args: Vec<std::ffi::OsString> = vec![
+        "speech".into(),
+        "synthesize".into(),
+        text.into(),
+        "--model".into(),
+        model.into(),
+        "--output".into(),
+        out_path.into(),
+    ];
+    if !drama {
+        if let Some(voice) = req
+            .voice
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            args.push("--voice".into());
+            args.push(voice.into());
+        }
+        if let Some(language) = req
+            .language
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            args.push("--language".into());
+            args.push(language.into());
+        }
+    }
+    if let Some(path) = ref_audio {
+        args.push("--mode".into());
+        args.push("clone".into());
+        args.push("--ref-audio".into());
+        args.push(path.into());
+        if let Some(text) = req
+            .ref_text
+            .as_deref()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+        {
+            args.push("--ref-text".into());
+            args.push(text.into());
+        }
+    }
+    if let Some(temperature) = req.temperature.filter(|t| t.is_finite()) {
+        args.push("--temperature".into());
+        args.push(temperature.to_string().into());
+    }
+    if let Some(seed) = req.seed.filter(|_| speech_model_takes_seed(model)) {
+        args.push("--seed".into());
+        args.push(seed.to_string().into());
+    }
+    args.push("--quiet".into());
+    args
+}
+
+pub async fn generate_speech(req: &JobRequest, out_dir: &Path, job_id: &str) -> Result<PathBuf> {
+    tokio::fs::create_dir_all(out_dir).await.ok();
+    if req.prompt.trim().is_empty() {
+        return Err(anyhow!("speech job has no text"));
+    }
+    let out_path = out_dir.join(format!("{job_id}.wav"));
+    let model = req
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .unwrap_or(DEFAULT_TTS_MODEL)
+        .to_string();
+    let ref_audio = match req
+        .ref_audio_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+    {
+        Some(url) => Some(download_asr_input(url, out_dir).await?),
+        None => None,
+    };
+
+    let mut cmd = Command::new(resolve_mere_run_binary().await);
+    cmd.args(build_speech_args(
+        req,
+        &model,
+        &out_path,
+        ref_audio.as_deref(),
+    ));
+    let output = cmd.output().await?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(anyhow!(
+            "mere.run speech synthesize failed: {}",
+            stderr.trim()
+        ));
     }
     if !out_path.exists() {
         return Err(anyhow!(
@@ -3392,6 +3555,117 @@ sfx-woosh-flow                   sfx             installed  5 GB"#,
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(path, body).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn speech_job(extra: serde_json::Value) -> JobRequest {
+        let mut value = serde_json::json!({
+            "kind": "speech",
+            "prompt": "That was the bit.",
+            "width": 0,
+            "height": 0,
+            "steps": 0
+        });
+        value
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(value).unwrap()
+    }
+
+    fn arg_strings(args: Vec<std::ffi::OsString>) -> Vec<String> {
+        args.into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn drama_speech_gets_speaker_tag_seed_and_no_voice_direction() {
+        let job = speech_job(serde_json::json!({
+            "model": "speech-tts-drama-3",
+            "voice": "an anxious soft voice",
+            "language": "en",
+            "temperature": 0.7,
+            "seed": 1234
+        }));
+        let args = arg_strings(build_speech_args(
+            &job,
+            "speech-tts-drama-3",
+            Path::new("/tmp/out.wav"),
+            None,
+        ));
+        assert_eq!(
+            args,
+            [
+                "speech",
+                "synthesize",
+                "<|speaker:0|> That was the bit.",
+                "--model",
+                "speech-tts-drama-3",
+                "--output",
+                "/tmp/out.wav",
+                "--temperature",
+                "0.7",
+                "--seed",
+                "1234",
+                "--quiet"
+            ]
+        );
+    }
+
+    #[test]
+    fn drama_speech_keeps_an_existing_tag_and_clones_a_reference() {
+        let job = speech_job(serde_json::json!({
+            "prompt": "<|speaker:1|> Hi.",
+            "ref_text": "Hello there."
+        }));
+        let args = arg_strings(build_speech_args(
+            &job,
+            "/models/drama-3-q4",
+            Path::new("/tmp/out.wav"),
+            Some(Path::new("/tmp/ref.wav")),
+        ));
+        assert_eq!(args[2], "<|speaker:1|> Hi.");
+        let clone = args.iter().position(|arg| arg == "--mode").unwrap();
+        assert_eq!(
+            &args[clone..clone + 6],
+            [
+                "--mode",
+                "clone",
+                "--ref-audio",
+                "/tmp/ref.wav",
+                "--ref-text",
+                "Hello there."
+            ]
+        );
+    }
+
+    #[test]
+    fn qwen_speech_keeps_voice_direction_and_drops_seed() {
+        let job = speech_job(serde_json::json!({
+            "voice": "a calm narrator",
+            "language": "en",
+            "seed": 9
+        }));
+        let args = arg_strings(build_speech_args(
+            &job,
+            "speech-tts-qwen3-nano",
+            Path::new("/tmp/out.wav"),
+            None,
+        ));
+        assert_eq!(args[2], "That was the bit.");
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["--voice", "a calm narrator"]));
+        assert!(args.windows(2).any(|pair| pair == ["--language", "en"]));
+        assert!(!args.iter().any(|arg| arg == "--seed"));
+    }
+
+    #[test]
+    fn recognises_drama_models_by_id_or_path_only() {
+        assert!(is_drama_speech_model("speech-tts-drama-3"));
+        assert!(is_drama_speech_model("/Volumes/MODELS/drama-3_q4"));
+        assert!(!is_drama_speech_model("speech-tts-drama-30"));
+        assert!(!is_drama_speech_model("speech-tts-qwen3-nano"));
     }
 
     fn image_job_request() -> JobRequest {

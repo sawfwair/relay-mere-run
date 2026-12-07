@@ -96,7 +96,7 @@ export interface StatusResponse {
 }
 
 export interface JobRequest {
-  kind?: 'image' | 'music' | 'video';
+  kind?: 'image' | 'music' | 'video' | 'speech';
   prompt: string;
   negative_prompt: string | null;
   width: number;
@@ -119,7 +119,7 @@ export interface JobResult {
   media_url?: string;
   media_data?: string;
   content_type?: string;
-  output_kind?: 'image' | 'music' | 'video';
+  output_kind?: 'image' | 'music' | 'video' | 'speech';
   seed: number;
   generation_time_ms: number;
 }
@@ -133,7 +133,7 @@ export type JobStatus =
   | 'cancelled';
 
 export interface SubmitJobRequest {
-  kind?: 'image' | 'music' | 'video';
+  kind?: 'image' | 'music' | 'video' | 'speech';
   prompt: string;
   negative_prompt?: string;
   width?: number;

@@ -15,7 +15,7 @@
     "src/relay-asr-stream.ts::Async function 'handleAsrBrowserMessage'": 32,
     "src/relay-fleet.ts::Function 'recordFromInfo'": 27,
     "src/relay-fleet.ts::Async function 'updateFleetNodePolicy'": 21,
-    "src/relay-fleet.ts::Function 'activityFromStored'": 34,
+    "src/relay-fleet.ts::Function 'activityFromStored'": 32,
     "src/relay-fleet.ts::Function 'scoreAgentForWork'": 21,
     "src/relay-lifecycle.ts::Async function 'failInProgressWork'": 41,
     "src/relay-queue.ts::Function 'graphCapabilityBlockers'": 30,

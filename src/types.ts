@@ -191,7 +191,7 @@ export interface FleetSettings {
 
 export interface FleetActivity {
   id: string;
-  kind: 'image' | 'music' | 'video' | 'chat' | 'talk' | 'asr' | 'embed' | 'ocr' | 'tool' | 'graph';
+  kind: 'image' | 'music' | 'video' | 'speech' | 'chat' | 'talk' | 'asr' | 'embed' | 'ocr' | 'tool' | 'graph';
   status: string;
   agent_id: string | null;
   model?: string;
@@ -325,7 +325,7 @@ export interface JobRequest {
   memory_policy?: string;
   preflight_required?: boolean;
   max_oom_retries?: 0;
-  kind?: 'image' | 'music' | 'video';
+  kind?: 'image' | 'music' | 'video' | 'speech';
   prompt: string;
   negative_prompt: string | null;
   width: number;
@@ -349,6 +349,13 @@ export interface JobRequest {
   fps?: number;
   num_frames?: number;
   lyrics?: string;
+  // Music and speech fields, as on SubmitJobRequest.
+  instrumental?: boolean;
+  voice?: string;
+  ref_audio_url?: string;
+  ref_text?: string;
+  temperature?: number;
+  language?: string;
   // Source audio for native audio-to-video lanes (LTX 2.3 A2Vid). The agent
   // downloads the URL and passes it to the runtime with the segment start.
   input_audio_url?: string;
@@ -378,7 +385,7 @@ export interface Job {
     media_url?: string;
     media_data?: string;
     content_type?: string;
-    output_kind?: 'image' | 'music' | 'video';
+    output_kind?: 'image' | 'music' | 'video' | 'speech';
     seed: number;
     generation_time_ms: number;
   } | null;
@@ -772,7 +779,7 @@ export interface ResultMessage {
   media_url?: string;
   media_data?: string;
   content_type?: string;
-  output_kind?: 'image' | 'music' | 'video';
+  output_kind?: 'image' | 'music' | 'video' | 'speech';
   seed?: number;
   generation_time_ms?: number;
   error?: string;
@@ -988,7 +995,7 @@ export interface SubmitJobRequest {
   preflight_required?: boolean;
   max_oom_retries?: 0;
   required_device_id?: string;
-  kind?: 'image' | 'music' | 'video';
+  kind?: 'image' | 'music' | 'video' | 'speech';
   prompt: string;
   negative_prompt?: string;
   width?: number;
@@ -1013,6 +1020,16 @@ export interface SubmitJobRequest {
   fps?: number;
   num_frames?: number;
   lyrics?: string;
+  // Music: a cue without vocals (YuE2 needs this when no lyrics are sent).
+  instrumental?: boolean;
+  // Speech: the line is `prompt`. A written voice direction for models that
+  // take one, a reference clip (and its transcript) to clone, sampling
+  // temperature, and a language hint.
+  voice?: string;
+  ref_audio_url?: string;
+  ref_text?: string;
+  temperature?: number;
+  language?: string;
   input_audio_url?: string;
   audio_start_seconds?: number;
   audio_end_seconds?: number;

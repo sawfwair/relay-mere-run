@@ -226,6 +226,7 @@ fn job_kind_label(kind: &JobKind) -> &'static str {
         JobKind::Image => "image",
         JobKind::Music => "music",
         JobKind::Video => "video",
+        JobKind::Speech => "speech",
     }
 }
 

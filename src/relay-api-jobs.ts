@@ -20,12 +20,18 @@ import {
 import { buildCancelResponse, finishSubmission } from './relay-api-common';
 import { getFleetSettings } from './relay-fleet';
 
-function inferJobKind(request: SubmitJobRequest): 'image' | 'music' | 'video' {
+function inferJobKind(request: SubmitJobRequest): 'image' | 'music' | 'video' | 'speech' {
   if (request.kind) return request.kind;
   const model = request.model?.trim().toLowerCase() ?? '';
   if (model === 'ltxvideo' || model.startsWith('video-')) return 'video';
   if (model.startsWith('music-')) return 'music';
+  if (model.startsWith('speech-tts-')) return 'speech';
   return 'image';
+}
+
+/** Music and speech models plan their own steps (YuE2 runs 32); 0 asks the node for the model default. */
+function defaultSteps(kind: ReturnType<typeof inferJobKind>): number {
+  return kind === 'music' || kind === 'speech' ? 0 : 4;
 }
 
 function canUseRequiredDevice(ctx: RelayContext, deviceId: string | undefined, userId: string): boolean {
@@ -68,7 +74,7 @@ export async function handleSubmitJob(
     negative_prompt: request.negative_prompt ?? null,
     width: request.width ?? (kind === 'video' ? 768 : 1024),
     height: request.height ?? (kind === 'video' ? 512 : 1024),
-    steps: request.steps ?? 4,
+    steps: request.steps ?? defaultSteps(kind),
     seed: request.seed ?? null,
     input_image_url: request.input_image_url ?? null,
     input_image_data: request.input_image_data ?? null,
@@ -85,6 +91,12 @@ export async function handleSubmitJob(
     fps: request.fps,
     num_frames: request.num_frames,
     lyrics: request.lyrics,
+    instrumental: request.instrumental,
+    voice: request.voice,
+    ref_audio_url: request.ref_audio_url,
+    ref_text: request.ref_text,
+    temperature: request.temperature,
+    language: request.language,
     input_audio_url: request.input_audio_url,
     audio_start_seconds: request.audio_start_seconds,
     audio_end_seconds: request.audio_end_seconds,

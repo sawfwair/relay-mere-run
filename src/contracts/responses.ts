@@ -19,7 +19,7 @@ import { chatMessageSchema, toolInputAssetSchema } from './requests';
 const nullableDateSchema = z.string().nullable();
 
 const jobRequestSchema = z.object({
-  kind: z.enum(['image', 'music', 'video']).optional(),
+  kind: z.enum(['image', 'music', 'video', 'speech']).optional(),
   prompt: z.string(),
   negative_prompt: z.string().nullable(),
   width: z.number(),
@@ -45,7 +45,7 @@ const jobResultSchema = z.object({
   media_url: z.string().optional(),
   media_data: z.string().optional(),
   content_type: z.string().optional(),
-  output_kind: z.enum(['image', 'music', 'video']).optional(),
+  output_kind: z.enum(['image', 'music', 'video', 'speech']).optional(),
   seed: z.number(),
   generation_time_ms: z.number(),
 }).passthrough();

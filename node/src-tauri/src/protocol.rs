@@ -591,6 +591,7 @@ pub enum JobKind {
     Image,
     Music,
     Video,
+    Speech,
 }
 
 fn default_job_kind() -> JobKind {
@@ -650,6 +651,23 @@ pub struct JobRequest {
     pub num_frames: Option<u32>,
     #[serde(default)]
     pub lyrics: Option<String>,
+    /// Music: ask for a cue without vocals (YuE2 needs this when no lyrics are sent).
+    #[serde(default)]
+    pub instrumental: bool,
+    /// Speech: a written voice direction, for models that take one (qwen3).
+    #[serde(default)]
+    pub voice: Option<String>,
+    /// Speech: a reference clip to clone, and its transcript.
+    #[serde(default)]
+    pub ref_audio_url: Option<String>,
+    #[serde(default)]
+    pub ref_text: Option<String>,
+    /// Speech: sampling temperature.
+    #[serde(default)]
+    pub temperature: Option<f32>,
+    /// Speech: language hint, for models that take one.
+    #[serde(default)]
+    pub language: Option<String>,
     /// Source audio for native audio-to-video lanes (LTX 2.3 A2Vid).
     #[serde(default)]
     pub input_audio_url: Option<String>,

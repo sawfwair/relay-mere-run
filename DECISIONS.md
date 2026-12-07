@@ -134,3 +134,24 @@ it. Inline `image_data`, `media_data`, and `audio_data` are unaffected. A node
 that reports a URL from a different asset base than the relay is configured
 with (for example after `MERE_RUN_ASSET_BASE_URL` changes mid-run) will have
 that result rejected.
+
+## Speech Is A Generation Job Kind, And Music Can Be Instrumental
+
+A `speech` job (`kind: "speech"` on `POST /api/generate`) renders one line on a
+node with the model it names, and comes back as `audio/wav` with
+`output_kind: "speech"` through the same result, storage and webhook path as
+music. The line is `prompt`; `voice`, `language`, `ref_audio_url`, `ref_text`,
+`temperature` and `seed` carry the rest. The relay sends a speech job only to a
+node that lists the named model, or `speech-tts` when none is named.
+
+The node passes each model what it accepts. DRAMA-3 gets a `<|speaker:0|>` tag
+on the line (an existing tag is kept), the seed, and a clone reference when
+one is sent; it takes no voice direction or language. Other models get the
+voice direction and language as before, and the seed only where
+`speech synthesize` honours it (Breeze, Phonon). The interactive talk path is
+unchanged and stays on qwen3-nano.
+
+Music jobs take `instrumental`, which the node passes as `--instrumental` when
+no lyrics are sent; YuE2 needs it for a cue without vocals. Music and speech
+jobs no longer default to 4 steps: they send 0, so the node leaves the model to
+its own default (YuE2 runs 32).
