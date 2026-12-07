@@ -28,6 +28,8 @@ export interface Env {
 // Agent capabilities reported on connect
 export interface AgentCapabilities {
   video_request_controls?: 1;
+  // 1 when the node runs `speech` generation jobs (older nodes reject the kind).
+  speech_jobs?: 1;
   hosting?: { kind: 'workstation' | 'runpod' | 'other' | 'unknown'; source: 'owner-declared'; label?: string };
   models: string[];
   max_resolution: number;

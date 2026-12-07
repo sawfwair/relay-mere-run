@@ -526,10 +526,12 @@ describe('relay regressions', () => {
     }
   });
 
-  it('routes a speech job, with its voice fields, only to a node with that voice model', async () => {
+  it('routes a speech job, with its voice fields, only to a node that runs speech jobs with that model', async () => {
     const userId = newUserId('media-speech');
-    const { ws: musicOnly } = await connectAgent(userId, capabilitiesWithModels(['music']));
-    const { ws } = await connectAgent(userId, capabilitiesWithModels(['speech-tts', 'speech-tts-drama-3']));
+    // An older node lists the model but rejects the job kind; a music node lacks the model.
+    const { ws: olderNode } = await connectAgent(userId, capabilitiesWithModels(['speech-tts', 'speech-tts-drama-3']));
+    const { ws: musicOnly } = await connectAgent(userId, { ...capabilitiesWithModels(['music']), speech_jobs: 1 });
+    const { ws } = await connectAgent(userId, { ...capabilitiesWithModels(['speech-tts', 'speech-tts-drama-3']), speech_jobs: 1 });
     try {
       const submitResponse = await handleClientApi(
         new Request('https://relay/api/generate', {
@@ -588,6 +590,7 @@ describe('relay regressions', () => {
     } finally {
       closeWebSocket(ws);
       closeWebSocket(musicOnly);
+      closeWebSocket(olderNode);
     }
   });
 

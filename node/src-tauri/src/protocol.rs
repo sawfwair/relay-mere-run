@@ -80,6 +80,10 @@ pub fn declared_hosting_from_env() -> Result<Option<DeclaredHosting>, String> {
 pub struct AgentCapabilities {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_request_controls: Option<u8>,
+    /// 1 when the node runs `speech` generation jobs. Older nodes advertise
+    /// speech models but reject the job kind, so the relay checks this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech_jobs: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hosting: Option<DeclaredHosting>,
     pub models: Vec<String>,
@@ -1077,6 +1081,7 @@ mod inventory_tests {
         let message = AgentMessage::InventoryUpdate {
             capabilities: AgentCapabilities {
                 video_request_controls: Some(1),
+                speech_jobs: Some(1),
                 hosting: None,
                 models: vec!["image-krea2-raw".to_string()],
                 max_resolution: 2048,

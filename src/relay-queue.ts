@@ -81,6 +81,7 @@ export function supportsJob(info: AgentInfo, job: Job): boolean {
     return supportsRequestedModelOrMarker(info, job.request.model, 'music', 'music-');
   }
   if (kind === 'speech') {
+    if (info.capabilities.speech_jobs !== 1) return false;
     return supportsRequestedModelOrMarker(info, job.request.model, 'speech-tts', 'speech-tts-');
   }
   if (kind === 'video') {

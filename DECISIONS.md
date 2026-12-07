@@ -142,7 +142,9 @@ node with the model it names, and comes back as `audio/wav` with
 `output_kind: "speech"` through the same result, storage and webhook path as
 music. The line is `prompt`; `voice`, `language`, `ref_audio_url`, `ref_text`,
 `temperature` and `seed` carry the rest. The relay sends a speech job only to a
-node that lists the named model, or `speech-tts` when none is named.
+node that advertises `speech_jobs: 1` and lists the named model, or
+`speech-tts` when none is named. Older nodes list speech models but reject the
+job kind, which is why the flag exists.
 
 The node passes each model what it accepts. DRAMA-3 gets a `<|speaker:0|>` tag
 on the line (an existing tag is kept), the seed, and a clone reference when
