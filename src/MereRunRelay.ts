@@ -25,6 +25,7 @@ import { failInProgressWork, failInProgressWorkForAgent } from './relay-lifecycl
 import { assignQueuedWork } from './relay-queue';
 import { fillBatchWindow, settleCancelledBatches } from './relay-api-batch';
 import { storedGraphJobs } from './relay-graph-record';
+import { hydrateOpenJobs, orphanedJobAssignments, syncOpenJobIndex } from './relay-job-recovery';
 import { handleGraphMaintenanceAlarm } from './relay-graph-operations';
 import { prepareGraphForStorage } from './relay-graph-custody';
 import {
@@ -56,6 +57,7 @@ export class MereRunRelay extends DurableObject<Env> {
   private dispatching = false;
   private dispatchAgain = false;
   private hydratedGraphs = false;
+  private hydratedJobs = false;
 
   private async restoreOwner(request?: Request): Promise<boolean> {
     const supplied = request?.headers.get('X-User-Id') || '';
@@ -86,6 +88,7 @@ export class MereRunRelay extends DurableObject<Env> {
   private async saveJob(job: Job): Promise<void> {
     this.jobs.set(job.job_id, job);
     await this.ctx.storage.put(`job:${job.job_id}`, this.prepareJobForStorage(job));
+    await syncOpenJobIndex(this.ctx.storage, job);
   }
 
   private async getChat(chatId: string): Promise<Chat | undefined> {
@@ -357,6 +360,7 @@ export class MereRunRelay extends DurableObject<Env> {
       do {
         this.dispatchAgain = false;
         const context = this.createRelayContext();
+        await this.recoverOpenJobs(context);
         if (!this.hydratedGraphs) {
           for await (const job of storedGraphJobs(this.ctx.storage)) {
             if (!['finished', 'failed', 'cancelled'].includes(job.state) && !this.graphJobs.has(job.job_id)) {
@@ -372,6 +376,17 @@ export class MereRunRelay extends DurableObject<Env> {
       } while (this.dispatchAgain);
     } finally {
       this.dispatching = false;
+    }
+  }
+
+  private async recoverOpenJobs(context: RelayContext): Promise<void> {
+    if (!this.hydratedJobs) {
+      const restored = await hydrateOpenJobs(this.ctx.storage, this.jobs);
+      this.hydratedJobs = true;
+      if (restored > 0) console.log(`Restored ${restored} open job(s) from storage`);
+    }
+    for (const orphan of orphanedJobAssignments(this.jobs.values(), context.getConnectedAgents())) {
+      await failInProgressWork(context, orphan.jobId, orphan.reason, orphan.agentId);
     }
   }
 

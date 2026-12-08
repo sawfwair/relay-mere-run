@@ -157,3 +157,16 @@ Music jobs take `instrumental`, which the node passes as `--instrumental` when
 no lyrics are sent; YuE2 needs it for a cue without vocals. Music and speech
 jobs no longer default to 4 steps: they send 0, so the node leaves the model to
 its own default (YuE2 runs 32).
+
+## Open Generation Jobs Survive A Cold Relay
+
+Generation jobs are dispatched from memory, but a deploy or hibernation starts
+the Relay object empty. Every saved open job (queued, assigned, generating)
+now also writes an `open-job:<id>` index entry; the first dispatch on a cold
+object loads those jobs back, and drops entries for jobs that have settled.
+
+Each dispatch also settles jobs whose node is gone, or whose connected node
+reports it is running something else (it restarted or reconnected idle). These
+go through the same path as a disconnect: a lease-aware job with attempts left
+is queued again, anything else fails. A job that fails this way now sends its
+`job.failed` webhook, so the client stops waiting on it.
