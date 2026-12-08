@@ -1,6 +1,7 @@
 import type { AgentInfo, GraphJob } from './types';
 import type { RelayContext, WebSocketAttachment } from './relay-context';
 import { buildChatReceiptBase, buildGraphReceipt } from './relay-receipts';
+import { OPEN_JOB_PREFIX } from './relay-job-recovery';
 
 export function getWebSocketAttachment(ws: WebSocket): WebSocketAttachment | null {
   return ws.deserializeAttachment() as WebSocketAttachment | null;
@@ -221,7 +222,10 @@ export async function failInProgressWork(
     job.error = reason;
     job.completed_at = completedAt;
     await ctx.storage.put(`job:${job.job_id}`, ctx.prepareJobForStorage(job));
+    await ctx.storage.delete(`${OPEN_JOB_PREFIX}${job.job_id}`);
     ctx.jobs.delete(job.job_id);
+    // The client is waiting on this job; tell it, or it waits forever.
+    await ctx.scheduleJobWebhookIfNeeded(job);
     return;
   }
 
