@@ -91,7 +91,7 @@ function isChatMessage(value: unknown): boolean {
 
 function isJobRequest(value: unknown): boolean {
   return isRecord(value)
-    && (value.kind === undefined || isOneOf(value.kind, ['image', 'music', 'video']))
+    && (value.kind === undefined || isOneOf(value.kind, ['image', 'music', 'video', 'speech']))
     && isString(value.prompt)
     && isNullableString(value.negative_prompt)
     && isNumber(value.width)
@@ -115,7 +115,7 @@ function isJobResult(value: unknown): boolean {
     && isOptionalString(value.media_url)
     && isOptionalString(value.media_data)
     && isOptionalString(value.content_type)
-    && (value.output_kind === undefined || isOneOf(value.output_kind, ['image', 'music', 'video']))
+    && (value.output_kind === undefined || isOneOf(value.output_kind, ['image', 'music', 'video', 'speech']))
     && isNumber(value.seed)
     && isNumber(value.generation_time_ms);
 }

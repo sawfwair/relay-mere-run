@@ -125,6 +125,7 @@ fn assemble_inventory(
 ) -> NodeInventory {
     let capabilities = AgentCapabilities {
         video_request_controls: Some(1),
+        speech_jobs: Some(1),
         hosting: fallback.capabilities.hosting,
         models: capability_models.unwrap_or(fallback.capabilities.models),
         max_resolution: fallback.capabilities.max_resolution,
@@ -155,6 +156,7 @@ fn fallback_inventory(configured_models: &[String]) -> NodeInventory {
     NodeInventory {
         capabilities: AgentCapabilities {
             video_request_controls: Some(1),
+            speech_jobs: Some(1),
             hosting: crate::protocol::declared_hosting_from_env().unwrap_or(None),
             models,
             max_resolution: 2048,
@@ -226,6 +228,7 @@ fn job_kind_label(kind: &JobKind) -> &'static str {
         JobKind::Image => "image",
         JobKind::Music => "music",
         JobKind::Video => "video",
+        JobKind::Speech => "speech",
     }
 }
 

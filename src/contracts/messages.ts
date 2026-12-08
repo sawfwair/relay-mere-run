@@ -30,7 +30,7 @@ export const resultMessageSchema = z.object({
   media_url: z.string().optional(),
   media_data: z.string().optional(),
   content_type: z.string().optional(),
-  output_kind: z.enum(['image', 'music', 'video']).optional(),
+  output_kind: z.enum(['image', 'music', 'video', 'speech']).optional(),
   seed: z.number().optional(),
   generation_time_ms: z.number().optional(),
   error: z.string().optional(),

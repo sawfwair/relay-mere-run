@@ -52,11 +52,12 @@ function agentHasModelPrefix(info: AgentInfo, prefix: string): boolean {
   return info.capabilities.models.some((candidate) => candidate.toLowerCase().startsWith(expected));
 }
 
-function inferJobKind(job: Job): 'image' | 'music' | 'video' {
+function inferJobKind(job: Job): 'image' | 'music' | 'video' | 'speech' {
   if (job.request.kind) return job.request.kind;
   const model = job.request.model?.toLowerCase() ?? '';
   if (model === 'ltxvideo' || model.startsWith('video-')) return 'video';
   if (model.startsWith('music-')) return 'music';
+  if (model.startsWith('speech-tts-')) return 'speech';
   return 'image';
 }
 
@@ -78,6 +79,10 @@ export function supportsJob(info: AgentInfo, job: Job): boolean {
   const kind = inferJobKind(job);
   if (kind === 'music') {
     return supportsRequestedModelOrMarker(info, job.request.model, 'music', 'music-');
+  }
+  if (kind === 'speech') {
+    if (info.capabilities.speech_jobs !== 1) return false;
+    return supportsRequestedModelOrMarker(info, job.request.model, 'speech-tts', 'speech-tts-');
   }
   if (kind === 'video') {
     if (job.request.video_controls_version === 1 && info.capabilities.video_request_controls !== 1) return false;

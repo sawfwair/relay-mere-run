@@ -16,6 +16,11 @@ import type {
 const FLEET_NODE_PREFIX = 'fleet:node:';
 const FLEET_SETTINGS_KEY = 'fleet:settings';
 const ACTIVITY_PREFIXES = ['job:', 'chat:', 'talk:', 'asr:', 'embed:', 'ocr:', 'tool:', 'graph:'] as const;
+const NON_IMAGE_JOB_KINDS = ['music', 'video', 'speech'] as const;
+
+function jobActivityKind(requested: string | null | undefined): 'image' | (typeof NON_IMAGE_JOB_KINDS)[number] {
+  return NON_IMAGE_JOB_KINDS.find((kind) => kind === requested) ?? 'image';
+}
 
 export const DEFAULT_FLEET_NODE_POLICY: FleetNodePolicy = {
   enabled: true,
@@ -412,7 +417,7 @@ function activityFromStored(prefix: string, value: Record<string, unknown>): Fle
 
   if (prefix === 'job:') {
     const requestedKind = stringValue(request.kind);
-    const kind = requestedKind === 'music' || requestedKind === 'video' ? requestedKind : 'image';
+    const kind = jobActivityKind(requestedKind);
     return {
       id: stringValue(value.job_id) ?? 'unknown',
       kind,

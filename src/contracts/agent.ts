@@ -72,6 +72,7 @@ const pluginCapabilitySchema = z.object({
 
 export const agentCapabilitiesSchema = z.object({
   video_request_controls: z.literal(1).optional(),
+  speech_jobs: z.literal(1).optional(),
   hosting: z.object({
     kind: z.enum(['workstation', 'runpod', 'other', 'unknown']),
     source: z.literal('owner-declared'),

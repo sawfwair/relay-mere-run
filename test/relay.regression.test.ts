@@ -526,6 +526,74 @@ describe('relay regressions', () => {
     }
   });
 
+  it('routes a speech job, with its voice fields, only to a node that runs speech jobs with that model', async () => {
+    const userId = newUserId('media-speech');
+    // An older node lists the model but rejects the job kind; a music node lacks the model.
+    const { ws: olderNode } = await connectAgent(userId, capabilitiesWithModels(['speech-tts', 'speech-tts-drama-3']));
+    const { ws: musicOnly } = await connectAgent(userId, { ...capabilitiesWithModels(['music']), speech_jobs: 1 });
+    const { ws } = await connectAgent(userId, { ...capabilitiesWithModels(['speech-tts', 'speech-tts-drama-3']), speech_jobs: 1 });
+    try {
+      const submitResponse = await handleClientApi(
+        new Request('https://relay/api/generate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            kind: 'speech',
+            model: 'speech-tts-drama-3',
+            prompt: 'That was the bit.',
+            seed: 1234,
+            temperature: 0.7,
+            ref_audio_url: relayAssetUrl(userId, 'doug-ref.wav'),
+            ref_text: 'Hello there.',
+          }),
+        }),
+        testEnv as unknown as Env,
+        userId
+      );
+      expect(submitResponse.status).toBe(200);
+      const jobId = String((await readJson<JsonRecord>(submitResponse)).job_id);
+
+      const assignment = await waitForWebSocketJson<JsonRecord>(ws);
+      expect(assignment.type).toBe('job');
+      expect(assignment.job_id).toBe(jobId);
+      expect(assignment.request).toMatchObject({
+        kind: 'speech',
+        model: 'speech-tts-drama-3',
+        seed: 1234,
+        temperature: 0.7,
+        ref_text: 'Hello there.',
+      });
+
+      ws.send(
+        JSON.stringify({
+          type: 'result',
+          job_id: jobId,
+          success: true,
+          media_url: relayAssetUrl(userId, 'line.wav'),
+          content_type: 'audio/wav',
+          output_kind: 'speech',
+          generation_time_ms: 25,
+        })
+      );
+
+      await vi.waitFor(async () => {
+        const statusResponse = await handleClientApi(
+          new Request(`https://relay/api/job/${jobId}`),
+          testEnv as unknown as Env,
+          userId
+        );
+        const statusJson = await readJson<JobStatusResponse>(statusResponse);
+        expect(statusJson.status).toBe('complete');
+        expect(statusJson.result?.output_kind).toBe('speech');
+        expect(statusJson.result?.content_type).toBe('audio/wav');
+      });
+    } finally {
+      closeWebSocket(ws);
+      closeWebSocket(musicOnly);
+      closeWebSocket(olderNode);
+    }
+  });
+
   it('routes music and video jobs to matching media capabilities', async () => {
     const targets = [
       {

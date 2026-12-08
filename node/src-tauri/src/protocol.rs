@@ -80,6 +80,10 @@ pub fn declared_hosting_from_env() -> Result<Option<DeclaredHosting>, String> {
 pub struct AgentCapabilities {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_request_controls: Option<u8>,
+    /// 1 when the node runs `speech` generation jobs. Older nodes advertise
+    /// speech models but reject the job kind, so the relay checks this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speech_jobs: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hosting: Option<DeclaredHosting>,
     pub models: Vec<String>,
@@ -591,6 +595,7 @@ pub enum JobKind {
     Image,
     Music,
     Video,
+    Speech,
 }
 
 fn default_job_kind() -> JobKind {
@@ -650,6 +655,23 @@ pub struct JobRequest {
     pub num_frames: Option<u32>,
     #[serde(default)]
     pub lyrics: Option<String>,
+    /// Music: ask for a cue without vocals (YuE2 needs this when no lyrics are sent).
+    #[serde(default)]
+    pub instrumental: bool,
+    /// Speech: a written voice direction, for models that take one (qwen3).
+    #[serde(default)]
+    pub voice: Option<String>,
+    /// Speech: a reference clip to clone, and its transcript.
+    #[serde(default)]
+    pub ref_audio_url: Option<String>,
+    #[serde(default)]
+    pub ref_text: Option<String>,
+    /// Speech: sampling temperature.
+    #[serde(default)]
+    pub temperature: Option<f32>,
+    /// Speech: language hint, for models that take one.
+    #[serde(default)]
+    pub language: Option<String>,
     /// Source audio for native audio-to-video lanes (LTX 2.3 A2Vid).
     #[serde(default)]
     pub input_audio_url: Option<String>,
@@ -1059,6 +1081,7 @@ mod inventory_tests {
         let message = AgentMessage::InventoryUpdate {
             capabilities: AgentCapabilities {
                 video_request_controls: Some(1),
+                speech_jobs: Some(1),
                 hosting: None,
                 models: vec!["image-krea2-raw".to_string()],
                 max_resolution: 2048,

@@ -12,7 +12,7 @@ import type {
 import { unknownRecordSchema } from './primitives';
 
 const submitJobRequestObjectSchema = z.object({
-  kind: z.enum(['image', 'music', 'video']).optional(),
+  kind: z.enum(['image', 'music', 'video', 'speech']).optional(),
   prompt: z.string(),
   negative_prompt: z.string().optional(),
   width: z.number().optional(),
@@ -45,6 +45,12 @@ const submitJobRequestObjectSchema = z.object({
   fps: z.number().optional(),
   num_frames: z.number().optional(),
   lyrics: z.string().optional(),
+  instrumental: z.boolean().optional(),
+  voice: z.string().optional(),
+  ref_audio_url: z.string().trim().min(1).optional(),
+  ref_text: z.string().optional(),
+  temperature: z.number().min(0).max(2).optional(),
+  language: z.string().optional(),
   end_image_url: z.string().trim().min(1).optional(),
   end_image_strength: z.number().min(0).max(1).optional(),
 }).passthrough();
