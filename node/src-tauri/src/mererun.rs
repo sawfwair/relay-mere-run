@@ -1239,6 +1239,10 @@ pub async fn generate_speech(req: &JobRequest, out_dir: &Path, job_id: &str) -> 
     Ok(out_path)
 }
 
+/// Models that run a fixed sampling schedule. mere.run warns that `--steps` has
+/// no effect on them, and a preflight warning blocks the job.
+const FIXED_SCHEDULE_VIDEO_MODELS: &[&str] = &["video-ltx25-distilled-bf16"];
+
 /// Build the `mere.run video generate` argument list. Source audio engages the
 /// native LTX 2.3 audio-to-video lane; the segment length is governed by
 /// `--duration`, so only the start offset is passed alongside the file.
@@ -1264,7 +1268,7 @@ fn build_video_generate_args(
         req.height.to_string().into(),
         "--quiet".into(),
     ];
-    if req.steps > 0 {
+    if req.steps > 0 && !FIXED_SCHEDULE_VIDEO_MODELS.contains(&model) {
         args.extend(["--steps".into(), req.steps.to_string().into()]);
     }
     if let Some(variant) = req.variant.as_deref() {
@@ -3114,6 +3118,28 @@ sfx-woosh-flow                   sfx             installed  5 GB"#,
             .collect();
         let variant_at = rendered.iter().position(|arg| arg == "--variant").unwrap();
         assert_eq!(rendered[variant_at + 1], "unified-av");
+    }
+
+    #[test]
+    fn omits_steps_only_for_fixed_schedule_models() {
+        let req: JobRequest = serde_json::from_value(serde_json::json!({
+            "kind": "video",
+            "prompt": "the toast",
+            "width": 1024,
+            "height": 576,
+            "steps": 8,
+        }))
+        .expect("video job");
+        let rendered = |model: &str| -> Vec<String> {
+            build_video_generate_args(&req, model, Path::new("/tmp/toast.mp4"), None, None, None)
+                .into_iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        assert!(!rendered("video-ltx25-distilled-bf16").contains(&"--steps".to_string()));
+        let full = rendered("video-ltx25-full-bf16");
+        let steps_at = full.iter().position(|arg| arg == "--steps").unwrap();
+        assert_eq!(full[steps_at + 1], "8");
     }
 
     #[test]
