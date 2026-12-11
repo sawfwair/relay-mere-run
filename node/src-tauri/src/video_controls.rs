@@ -114,11 +114,53 @@ fn validate_report(bytes: &[u8]) -> Result<()> {
         || !empty_warnings
         || !diagnostics_clear
     {
+        let reasons = blocking_reasons(&report);
+        if reasons.is_empty() {
+            return Err(anyhow!(
+                "VIDEO_PREFLIGHT_BLOCKED: resolve preflight warnings or blockers before generation"
+            ));
+        }
         return Err(anyhow!(
-            "VIDEO_PREFLIGHT_BLOCKED: resolve preflight warnings or blockers before generation"
+            "VIDEO_PREFLIGHT_BLOCKED: resolve preflight warnings or blockers before generation: {}",
+            reasons.join("; ")
         ));
     }
     Ok(())
+}
+
+const REASON_LIMIT: usize = 6;
+const REASON_CHARS: usize = 300;
+
+/// The warnings and non-note diagnostics that blocked generation, so the job's
+/// error says what to change instead of only that something was wrong.
+fn blocking_reasons(report: &Value) -> Vec<String> {
+    let warnings = report["warnings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned);
+    let diagnostics = report["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|diagnostic| {
+            diagnostic["severity"] != "note" && diagnostic["severity"] != "estimate"
+        })
+        .filter_map(|diagnostic| {
+            let message = diagnostic["message"].as_str()?;
+            let severity = diagnostic["severity"].as_str().unwrap_or("blocker");
+            Some(format!("{severity}: {message}"))
+        });
+    warnings
+        .chain(diagnostics)
+        .map(|reason| {
+            let single_line = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+            single_line.chars().take(REASON_CHARS).collect::<String>()
+        })
+        .filter(|reason| !reason.is_empty())
+        .take(REASON_LIMIT)
+        .collect()
 }
 
 #[cfg(all(test, unix))]
@@ -212,6 +254,26 @@ done
             let calls = std::fs::read_to_string(fixture.dir.join("calls")).unwrap();
             assert_eq!(calls.matches("--end").count(), 1);
         }
+    }
+
+    #[test]
+    fn blocked_preflight_names_its_warnings_and_blockers() {
+        let report = br#"{"schema_version":1,"command":["video","generate"],"mode":"preflight","status":"ok",
+            "warnings":["--steps has no effect with LTX-2.5 Distilled."],
+            "diagnostics":[{"severity":"note","message":"Duration resolves to 97 frames."},
+                           {"severity":"error","message":"Not enough memory\nfor 1080p."}]}"#;
+        let error = validate_report(report).unwrap_err().to_string();
+        assert!(error.starts_with("VIDEO_PREFLIGHT_BLOCKED: "));
+        assert!(error.contains("--steps has no effect with LTX-2.5 Distilled."));
+        assert!(error.contains("error: Not enough memory for 1080p."));
+        assert!(!error.contains("97 frames"));
+    }
+
+    #[test]
+    fn clean_preflight_passes() {
+        let report = br#"{"schema_version":1,"command":["video","generate"],"mode":"preflight","status":"ok",
+            "warnings":[],"diagnostics":[{"severity":"note","message":"Duration resolves to 97 frames."}]}"#;
+        assert!(validate_report(report).is_ok());
     }
 
     #[tokio::test]
