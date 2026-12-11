@@ -223,7 +223,8 @@ done
             .collect();
         assert_eq!(commands.len(), 2);
         assert_eq!(commands[0], format!("{}--preflight\n--json\n", commands[1]));
-        assert!(commands[1].contains("--steps\n8\n"));
+        // The distilled model runs a fixed schedule, so its steps never reach the CLI.
+        assert!(!commands[1].contains("--steps"));
         assert!(!calls.contains("session"));
     }
 
