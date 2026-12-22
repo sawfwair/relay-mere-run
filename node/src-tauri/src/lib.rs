@@ -3,15 +3,21 @@ mod asr_stream;
 mod config;
 mod deviceauth;
 mod event_sink;
+mod film_tools;
 mod graph;
 mod graph_custody;
 mod hardware;
+mod line_finder;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod linux_startup;
 mod mererun;
 mod model_plan;
+mod mp4_audio;
 mod native_video;
+mod pcm;
+mod people;
+mod performance;
 mod plugins;
 mod process_activity;
 mod protocol;
@@ -20,6 +26,7 @@ mod runtime_binary;
 #[cfg(target_os = "macos")]
 mod sparkle;
 mod work_gate;
+mod world_move;
 
 use std::path::PathBuf;
 use std::sync::Mutex;

@@ -24,6 +24,7 @@ import type {
 import type { ConnectedAgentRecord, QueuedWorkDescriptor, RelayContext } from './relay-context';
 import { getInputImageKey, getInputImageUrl } from './r2';
 import { batchIsFenced } from './relay-batch-fence';
+import { waitsForPicture } from './relay-job-dependencies';
 import {
   agentCanAcceptWork,
   getFleetSettings,
@@ -52,7 +53,7 @@ function agentHasModelPrefix(info: AgentInfo, prefix: string): boolean {
   return info.capabilities.models.some((candidate) => candidate.toLowerCase().startsWith(expected));
 }
 
-function inferJobKind(job: Job): 'image' | 'music' | 'video' | 'speech' {
+export function inferJobKind(job: Job): 'image' | 'music' | 'video' | 'speech' {
   if (job.request.kind) return job.request.kind;
   const model = job.request.model?.toLowerCase() ?? '';
   if (model === 'ltxvideo' || model.startsWith('video-')) return 'video';
@@ -96,7 +97,8 @@ export function supportsJob(info: AgentInfo, job: Job): boolean {
     return false;
   }
 
-  if ((job.request.input_image_url || job.request.input_image_data) && !info.capabilities.img2img) {
+  const hasInputImage = job.request.input_image_url || job.request.input_image_data || job.request.input_image_job_id;
+  if (hasInputImage && !info.capabilities.img2img) {
     return false;
   }
 
@@ -687,6 +689,7 @@ async function sendJobToAgent(
   agent: ConnectedAgentRecord
 ): Promise<boolean> {
   let request = job.request;
+  if (request.input_image_data && !request.input_image_data.trim()) request = { ...request, input_image_data: null };
   if (request.input_image_data) {
     const imageBytes = Uint8Array.from(atob(request.input_image_data), (char) => char.charCodeAt(0));
     const key = getInputImageKey(job.user_id, job.job_id);
@@ -1018,6 +1021,7 @@ export async function assignJobToAgent(
   preferredAgentId?: string
 ): Promise<boolean> {
   if (job.required_device_id && job.user_id !== ctx.userId) return false;
+  if (waitsForPicture(job)) return false;
   const model = job.request.model?.trim() || inferJobKind(job);
   const agent = await getOnlineAgent(ctx, (info) => supportsJob(info, job), model, job.job_id, preferredAgentId);
   if (!agent) {
@@ -1116,8 +1120,11 @@ async function assignWork(ctx: RelayContext, work: QueuedWorkDescriptor): Promis
   }
 }
 
+/** Queues take turns, so a long background run never holds up a single request. */
 function workGroup(ctx: RelayContext, work: QueuedWorkDescriptor): string {
-  return work.type === 'graph' ? ctx.graphJobs.get(work.id)?.batch_id ?? 'foreground' : 'foreground';
+  if (work.type === 'graph') return ctx.graphJobs.get(work.id)?.batch_id ?? 'foreground';
+  if (work.type === 'job' && ctx.jobs.get(work.id)?.request.background) return 'background';
+  return 'foreground';
 }
 
 export async function assignQueuedWork(ctx: RelayContext): Promise<void> {
@@ -1132,13 +1139,16 @@ export async function assignQueuedWork(ctx: RelayContext): Promise<void> {
   const start = last ? (keys.indexOf(last) + 1) % Math.max(1, keys.length) : 0;
   const ordered = [...keys.slice(start), ...keys.slice(0, start)];
   for (;;) {
-    let more = false;
+    let assigned = false;
     for (const key of ordered) {
-      const work = groups.get(key)?.shift();
-      if (!work) continue;
-      more = true;
-      if (await assignWork(ctx, work)) await ctx.storage.put('relay:queue-turn', key);
+      // Work that has no free node, or waits for its picture, does not cost its queue the turn.
+      for (let work = groups.get(key)?.shift(); work; work = groups.get(key)?.shift()) {
+        if (!await assignWork(ctx, work)) continue;
+        await ctx.storage.put('relay:queue-turn', key);
+        assigned = true;
+        break;
+      }
     }
-    if (!more) return;
+    if (!assigned) return;
   }
 }

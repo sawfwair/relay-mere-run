@@ -41,6 +41,8 @@ function normalizeToolRequest(request: SubmitToolRequest): ToolRequest {
   };
 }
 
+export const TOOL_REQUEST_TOO_LARGE_ERROR = 'The request is too large for Relay to keep.';
+
 export async function handleSubmitTool(
   ctx: RelayContext,
   request: SubmitToolRequest & { client_id: string; relay_origin?: string },
@@ -76,7 +78,14 @@ export async function handleSubmitTool(
     webhook_sent: false,
   };
 
-  await ctx.saveTool(tool);
+  try {
+    await ctx.saveTool(tool);
+  } catch (error) {
+    // Storage refuses a record over its limit. Kept in memory alone, it would be run and then get in the way of the queue.
+    console.error(`Could not save tool ${toolId}:`, error);
+    ctx.tools.delete(toolId);
+    return Response.json({ error: TOOL_REQUEST_TOO_LARGE_ERROR, code: 'TOOL_REQUEST_TOO_LARGE' }, { status: 413 });
+  }
 
   return finishSubmission<SubmitToolResponse>({
     ctx,
@@ -137,9 +146,7 @@ export async function handleCancelTool(ctx: RelayContext, toolId: string): Promi
     work: tool,
     workId: tool.tool_id,
     map: ctx.tools,
-    persist: async (currentTool) => {
-      await ctx.storage.put(`tool:${currentTool.tool_id}`, currentTool);
-    },
+    persist: (currentTool) => ctx.saveTool(currentTool),
     cancelMessage: { type: 'tool_cancel', tool_id: toolId },
     cancelLogLabel: `Failed to send tool cancel for ${toolId}:`,
     afterPersist: async () => {

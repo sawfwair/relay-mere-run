@@ -25,7 +25,15 @@ import { failInProgressWork, failInProgressWorkForAgent } from './relay-lifecycl
 import { assignQueuedWork } from './relay-queue';
 import { fillBatchWindow, settleCancelledBatches } from './relay-api-batch';
 import { storedGraphJobs } from './relay-graph-record';
-import { hydrateOpenJobs, orphanedJobAssignments, syncOpenJobIndex } from './relay-job-recovery';
+import {
+  hydrateOpenJobs,
+  hydrateOpenTools,
+  orphanedJobAssignments,
+  orphanedToolAssignments,
+  syncOpenJobIndex,
+  syncOpenToolIndex,
+} from './relay-job-recovery';
+import { settlePictureDependencies } from './relay-job-dependencies';
 import { handleGraphMaintenanceAlarm } from './relay-graph-operations';
 import { prepareGraphForStorage } from './relay-graph-custody';
 import {
@@ -194,6 +202,7 @@ export class MereRunRelay extends DurableObject<Env> {
   private async saveTool(tool: Tool): Promise<void> {
     this.tools.set(tool.tool_id, tool);
     await this.ctx.storage.put(`tool:${tool.tool_id}`, tool);
+    await syncOpenToolIndex(this.ctx.storage, tool);
   }
 
   private async getGraphJob(jobId: string): Promise<GraphJob | undefined> {
@@ -381,13 +390,19 @@ export class MereRunRelay extends DurableObject<Env> {
 
   private async recoverOpenJobs(context: RelayContext): Promise<void> {
     if (!this.hydratedJobs) {
-      const restored = await hydrateOpenJobs(this.ctx.storage, this.jobs);
+      const jobs = await hydrateOpenJobs(this.ctx.storage, this.jobs);
+      const tools = await hydrateOpenTools(this.ctx.storage, this.tools);
       this.hydratedJobs = true;
-      if (restored > 0) console.log(`Restored ${restored} open job(s) from storage`);
+      if (jobs + tools > 0) console.log(`Restored ${jobs} open job(s) and ${tools} open tool(s) from storage`);
     }
-    for (const orphan of orphanedJobAssignments(this.jobs.values(), context.getConnectedAgents())) {
+    const agents = context.getConnectedAgents();
+    for (const orphan of [
+      ...orphanedJobAssignments(this.jobs.values(), agents),
+      ...orphanedToolAssignments(this.tools.values(), agents),
+    ]) {
       await failInProgressWork(context, orphan.jobId, orphan.reason, orphan.agentId);
     }
+    await settlePictureDependencies(context);
   }
 
   private async reconcileGraphAssignments(context: RelayContext): Promise<void> {

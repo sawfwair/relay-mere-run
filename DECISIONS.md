@@ -170,3 +170,104 @@ reports it is running something else (it restarted or reconnected idle). These
 go through the same path as a disconnect: a lease-aware job with attempts left
 is queued again, anything else fails. A job that fails this way now sends its
 `job.failed` webhook, so the client stops waiting on it.
+
+## A Take Can Wait For The Picture It Starts From
+
+A client can hand over a whole film in one sitting and leave: every picture,
+then every take that begins on one. A job may name another job of the same
+account in `input_image_job_id`. It is accepted at once and stays queued. Before
+each dispatch the relay gives waiting jobs whose picture is finished its stored
+URL (`settlePictureDependencies` in `src/relay-job-dependencies.ts`), and fails
+the ones whose picture failed or was cancelled, with a `job.failed` webhook.
+
+The relay does this because nothing else can: the client's credential only lives
+as long as the person's own request, so there is no one to submit the take when
+the picture arrives. A direct picture (`direct_image`) cannot start anything; it
+is deleted once delivered.
+
+`background: true` puts a job in its own queue, which takes turns with
+everything else. A forty-shot run no longer makes one retake wait for all forty.
+On its turn a queue offers everything it has until something can start, so work
+that waits for a busy node or a picture does not cost the rest its turn.
+Both fields are ignored by older relays, so `/api/status` reports
+`job_dependencies: 1` and a client must check it before relying on either.
+
+## Film Tools Are Built Into The Node
+
+Redoing a moment in a take, sharpening a board, splitting it into layers, making
+a sound, moving a camera through a place and performing a scene's lines are
+commands of one built-in tool plugin, `mere-run-film`, beside the existing
+subject-video tool. They are tool work, not generation job kinds, because they
+take files in and can return several, and tools already carry both with
+cancellation and upload checks.
+
+The node lists a command only when the models it needs are installed, and always
+lists the plugin itself. A client can therefore tell "install this model" from
+"update this node", and the relay never sends a node work it would refuse.
+
+`video retake` always writes a sound track. When the take it was given had none,
+the node drops the new one again (`node/src-tauri/src/mp4_audio.rs` turns the
+sound track's box into free space, which moves no other data). A camera move
+runs `world serve` on loopback for that one move, with a random key passed in
+the environment. The server and a small shell around it are one process group,
+which is killed on every way out of the move. The shell also holds a pipe from
+the node and stops the server when that closes, for when the node itself quits
+or crashes.
+
+A film request may only read files the relay delivered for it. Its inputs come
+from outside, and a path written straight into them could otherwise name any
+file on the computer, whose contents would then be uploaded as part of the
+result. The paths are checked on the parsed request, in the one function every
+tool gets its inputs from: the JSON can say the same thing in more than one
+shape, and a check of the JSON missed one of them.
+
+Layers are planned from the people in the picture (`people.rs`). Left to choose,
+the layer model lifts out what stands out most: in a trial it took a phone on the
+table and the far person, and left the nearest one in the background, which
+turns depth inside out when the camera moves. macOS finds each person's joints,
+a bigger head is taken as a nearer one, and up to three people get a layer each
+in front of the place behind them. A picture without people is split in two.
+
+## Performed Lines Come Back As One Recording And Its Cut Points
+
+`perform_lines` speaks each scene in one go with DRAMA-3, listens to it with
+Parakeet, and matches the words it heard to the script to find each line. A film
+can have hundreds of lines, and the relay's record of a tool job must stay under
+128 KiB, so the node returns plain 16-bit WAVs and the first and last sample of
+every line. The client cuts them by counting bytes. Scenes share a file up to
+about four minutes, because every file adds an entry to that record. A result
+that is still too large fails the job and says so; the client would otherwise
+wait for an answer that could not be saved.
+
+The whole film is one job. That is what lets a voice stay the same: the first
+clear line each person speaks becomes the reference for the parts after it.
+A part in which a line cannot be found is tried once more with another seed, and
+lines that are still missing are listed rather than guessed at. Speech in the
+right place counts as a line only when some of its words were heard. Two kinds of
+line are taken by their place alone: one or two words, which are often misheard
+whole, and languages mostly written in letters the transcriber does not know.
+Neither is ever used as someone's voice for later parts.
+
+A line can be there and still be reported missing. The transcriber may write a
+number another way than the script does, or not know the language, which in Latin
+letters looks just like a bad performance. We tried rules that take such lines by
+their place too. They also took other people's words, so a line that can be asked
+for again stays the better answer.
+
+Two mistakes are left, and neither is reported. A misheard name at the end of a line
+goes to the next one when that is as short as "Mm." and unclear too. And a line in
+Latin letters whose borrowed name has as many signs as the line has other words is
+taken by its place.
+
+## Tool Work Survives A Restart
+
+Tool work now has the same open-work index and orphan check as generation jobs,
+so a deploy or hibernation no longer strands a queued tool, and a tool whose
+node went away sends its webhook. That webhook goes out with the next alarm: the
+failure is found while a node signs in or the queue is being handed out, and a
+client that answers slowly must not hold either up. An alarm rings for whichever
+webhook is due, and leaves the others their tries for when they are.
+
+Once a client has been told how a tool ended, a late report changes nothing. A
+tool without a webhook can still finish after its node was given up on, because
+its client only finds out by asking.

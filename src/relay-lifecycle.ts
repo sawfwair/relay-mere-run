@@ -2,15 +2,18 @@ import type { AgentInfo, GraphJob } from './types';
 import type { RelayContext, WebSocketAttachment } from './relay-context';
 import { buildChatReceiptBase, buildGraphReceipt } from './relay-receipts';
 import { OPEN_JOB_PREFIX } from './relay-job-recovery';
+import { queueToolWebhook } from './relay-webhooks';
 
 export function getWebSocketAttachment(ws: WebSocket): WebSocketAttachment | null {
   return ws.deserializeAttachment() as WebSocketAttachment | null;
 }
 
-export function releaseAgent(ctx: RelayContext, agentId: string | null): void {
+/** Frees a node. With `workId`, only from that work: it may have been given other work since. */
+export function releaseAgent(ctx: RelayContext, agentId: string | null, workId?: string): void {
   if (!agentId) return;
   const agent = ctx.getConnectedAgents().get(agentId);
-  if (agent) {
+  const current = agent?.info.current_job_id;
+  if (agent && (!workId || !current || current === workId)) {
     ctx.updateAgentInfo(agent.ws, { status: 'online', current_job_id: null });
   }
 }
@@ -71,7 +74,7 @@ interface FinishWorkOptions<T> {
 }
 
 export async function finishTerminalWork<T>(options: FinishWorkOptions<T>): Promise<void> {
-  releaseAgent(options.ctx, options.agentId);
+  releaseAgent(options.ctx, options.agentId, options.workId);
   await options.persist(options.work);
   if (options.afterPersist) {
     await options.afterPersist();
@@ -289,8 +292,11 @@ export async function failInProgressWork(
     tool.status = 'failed';
     tool.error = reason;
     tool.completed_at = completedAt;
-    await ctx.storage.put(`tool:${tool.tool_id}`, tool);
+    await ctx.saveTool(tool);
     ctx.tools.delete(tool.tool_id);
+    // The client is waiting on this work, so tell it. A node signing in and the
+    // whole queue can be behind this, so neither waits for the client to answer.
+    await queueToolWebhook(ctx, tool);
     return;
   }
 

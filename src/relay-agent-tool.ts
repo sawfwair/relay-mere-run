@@ -1,4 +1,5 @@
 import type {
+  Tool,
   ToolErrorMessage,
   ToolProgressMessage,
   ToolResultMessage,
@@ -7,11 +8,41 @@ import type { RelayContext } from './relay-context';
 import {
   finishTerminalWork,
   forwardMessageToOwnerIfNeeded,
+  releaseAgent,
 } from './relay-lifecycle';
 import { durationMs, recordNodePerformance } from './relay-fleet';
 import { isAccountAssetUrl, NOT_RELAY_ASSET_ERROR } from './r2';
 
 const TERMINAL_WORK_RETAIN_MS = 60_000;
+export const TOOL_RESULT_TOO_LARGE_ERROR = 'The result was too large for Relay to keep.';
+
+/**
+ * A node can still report work that was cancelled or given up on meanwhile. The
+ * client has been told, so that stands. The node is freed only if it was given
+ * nothing else since. A client that asks instead of being told loses nothing when
+ * a node that had gone quiet did the work after all, so that result is kept.
+ */
+async function isSettled(ctx: RelayContext, tool: Tool, isResult = false): Promise<boolean> {
+  if (tool.status === 'processing') return false;
+  if (isResult && tool.status === 'failed' && !tool.webhook_url) return false;
+  console.warn(`Ignoring a late report for tool ${tool.tool_id}, which is ${tool.status}`);
+  releaseAgent(ctx, tool.agent_id, tool.tool_id);
+  await ctx.assignQueuedWork();
+  return true;
+}
+
+/** Storage refuses a record over its limit. Without this the tool would stay unfinished and its client unanswered. */
+async function saveResult(ctx: RelayContext, tool: Tool): Promise<void> {
+  try {
+    await ctx.saveTool(tool);
+  } catch (error) {
+    console.error(`Could not save the result of tool ${tool.tool_id}:`, error);
+    tool.status = 'failed';
+    tool.result = null;
+    tool.error = TOOL_RESULT_TOO_LARGE_ERROR;
+    await ctx.saveTool(tool);
+  }
+}
 
 export async function handleToolProgress(
   ctx: RelayContext,
@@ -47,6 +78,8 @@ export async function handleToolResult(
     return;
   }
 
+  if (await isSettled(ctx, tool, true)) return;
+
   // Each artifact URL must be the stored object the relay returned from upload.
   const foreignArtifact = (msg.artifacts ?? []).find(
     (artifact) => Boolean(artifact.url) && !isAccountAssetUrl(ctx.env, tool.user_id, artifact.url as string)
@@ -80,7 +113,7 @@ export async function handleToolResult(
     workId: tool.tool_id,
     agentId: tool.agent_id,
     map: ctx.tools,
-    persist: (currentTool) => ctx.saveTool(currentTool),
+    persist: (currentTool) => saveResult(ctx, currentTool),
     retainInMemoryMs: TERMINAL_WORK_RETAIN_MS,
     afterPersist: async () => {
       await ctx.scheduleToolWebhookIfNeeded(tool);
@@ -104,6 +137,8 @@ export async function handleToolError(
     );
     return;
   }
+
+  if (await isSettled(ctx, tool)) return;
 
   tool.status = 'failed';
 	tool.error = msg.error;

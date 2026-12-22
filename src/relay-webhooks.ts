@@ -484,6 +484,31 @@ async function scheduleWebhookIfNeeded<T>(
   await attemptWebhookDelivery(ctx, descriptor, descriptor.event, existingState?.attempts ?? 0);
 }
 
+/** Leaves a webhook to the next alarm, for a caller that must not wait for the client to answer. */
+async function queueWebhook<T>(ctx: RelayContext, descriptor: WebhookDescriptor<T>): Promise<void> {
+  if (!descriptor.webhookUrl || descriptor.webhookSent || !descriptor.event) return;
+  const state: WebhookDeliveryState = {
+    kind: descriptor.kind,
+    work_id: descriptor.id,
+    job_id: descriptor.kind === 'job' ? descriptor.id : undefined,
+    webhook_url: descriptor.webhookUrl,
+    event: descriptor.event,
+    attempts: 0,
+    next_attempt_at: Date.now(),
+    last_error: null,
+  };
+  await ctx.storage.put(getWebhookStateKey(descriptor.kind, descriptor.id), state);
+  await scheduleNextRelayAlarm(ctx);
+}
+
+export async function queueJobWebhook(ctx: RelayContext, job: Job): Promise<void> {
+  await queueWebhook(ctx, getJobDescriptor(job));
+}
+
+export async function queueToolWebhook(ctx: RelayContext, tool: Tool): Promise<void> {
+  await queueWebhook(ctx, getToolDescriptor(tool));
+}
+
 export async function scheduleJobWebhookIfNeeded(
   ctx: RelayContext,
   job: Job
@@ -568,6 +593,8 @@ export async function handleWebhookAlarm(ctx: RelayContext): Promise<void> {
   }
 
   for (const [key, state] of pending) {
+    // The alarm may be for another webhook. One that waits for its next try has only so many, and keeps them for when they are due.
+    if (state.next_attempt_at !== null && state.next_attempt_at > Date.now()) continue;
     const descriptor = await loadDescriptorForState(ctx, state);
     if (!descriptor) {
       await ctx.storage.delete(key);

@@ -142,6 +142,10 @@ export interface SubmitJobRequest {
   seed?: number;
   input_image_url?: string;
   input_image_data?: string;
+  /** Start from another job's finished picture; the job waits for it. */
+  input_image_job_id?: string;
+  /** Long unattended work that takes turns with everything else. */
+  background?: boolean;
   input_strength?: number;
   model?: string;
   agent_id?: string;

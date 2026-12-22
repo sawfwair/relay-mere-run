@@ -2081,7 +2081,7 @@ fn parse_transcript_output(stdout: &str, req: &AsrRequest) -> Result<AsrOutput> 
     })
 }
 
-fn parse_timestamped_transcript(stdout: &str) -> Option<Vec<AsrSentenceAlignment>> {
+pub(crate) fn parse_timestamped_transcript(stdout: &str) -> Option<Vec<AsrSentenceAlignment>> {
     let mut sentences = Vec::new();
     for line in stdout
         .lines()
