@@ -243,14 +243,16 @@ The whole film is one job. That is what lets a voice stay the same: the first
 clear line each person speaks becomes the reference for the parts after it.
 A part in which a line cannot be found is tried once more with another seed, and
 lines that are still missing are listed rather than guessed at. Speech in the
-right place counts as a line only when some of its words were heard. A few kinds
-of line are taken by their place alone: one or two words, which are often
-misheard whole; numbers, which the script and the transcriber may write
-differently; and languages mostly written in letters the transcriber does not
-know. A language in Latin letters that it does not know looks like a bad
-performance. When hardly anything of a conversation of three lines or more is
-heard twice over, it is the language, and the pauses decide. A shorter one is
-reported missing. None of these is ever used as someone's voice for later parts.
+right place counts as a line only when some of its words were heard. Two kinds of
+line are taken by their place alone: one or two words, which are often misheard
+whole, and languages mostly written in letters the transcriber does not know.
+Neither is ever used as someone's voice for later parts.
+
+A line can be there and still be reported missing. The transcriber may write a
+number another way than the script does, or not know the language, which in Latin
+letters looks just like a bad performance. We tried rules that take such lines by
+their place too. They also took other people's words, so a line that can be asked
+for again stays the better answer.
 
 ## Tool Work Survives A Restart
 
