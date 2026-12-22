@@ -2,6 +2,7 @@ import { runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PICTURE_NOT_MADE_ERROR } from '../src/relay-job-dependencies';
 import { TOOL_RESULT_TOO_LARGE_ERROR } from '../src/relay-agent-tool';
+import { TOOL_REQUEST_TOO_LARGE_ERROR } from '../src/relay-api-tools';
 import { OPEN_TOOL_PREFIX } from '../src/relay-job-recovery';
 import type { AgentInfo, Job, Tool } from '../src/types';
 import {
@@ -154,6 +155,49 @@ describe('a take that starts from a picture still being made', () => {
     }
   });
 
+  it('waits when the picture address it was given is blank', async () => {
+    const userId = newUserId('blank');
+    const agent = await connectAgent(userId, FILM_MODELS);
+    try {
+      const pictureId = await submittedId(await submitJob(agent.relay, userId, PICTURE));
+      await waitForWebSocketJson(agent.ws);
+      const takeId = await submittedId(await submitJob(agent.relay, userId, { ...TAKE, input_image_job_id: pictureId, input_image_url: ' ' }));
+      const url = relayAssetUrl(userId, `${pictureId}.png`);
+      agent.ws.send(JSON.stringify({ type: 'result', job_id: pictureId, success: true, image_url: url, seed: 1, generation_time_ms: 5 }));
+      expect(await waitForWebSocketJson<JsonRecord>(agent.ws)).toMatchObject({ job_id: takeId, request: { input_image_url: url } });
+    } finally {
+      closeWebSocket(agent.ws);
+    }
+  });
+
+  it('fails with everything else that waits down the line, in whatever order they are looked at', async () => {
+    const userId = newUserId('chain');
+    const agent = await connectAgent(userId, FILM_MODELS);
+    try {
+      const pictureId = await submittedId(await submitJob(agent.relay, userId, PICTURE));
+      await waitForWebSocketJson(agent.ws);
+      const second = await submittedId(await submitJob(agent.relay, userId, { ...PICTURE, input_image_job_id: pictureId }));
+      const take = await submittedId(await submitJob(agent.relay, userId, { ...TAKE, input_image_job_id: second }));
+      const [middle, last] = await runInDurableObject(agent.relay, async (instance, state) => {
+        const relay = instance as unknown as ColdRelay;
+        const waiting = relay.jobs.get(take) as Job;
+        // The take is looked at before the picture it waits for.
+        relay.jobs.delete(take);
+        const others = [...relay.jobs];
+        relay.jobs.clear();
+        for (const [id, job] of [[take, waiting] as const, ...others]) relay.jobs.set(id, job);
+        const picture = relay.jobs.get(pictureId) as Job;
+        await state.storage.put(`job:${pictureId}`, { ...picture, status: 'cancelled' });
+        relay.jobs.delete(pictureId);
+        await relay.alarm();
+        return [await state.storage.get<Job>(`job:${second}`), await state.storage.get<Job>(`job:${take}`)];
+      });
+      expect([middle?.status, last?.status]).toEqual(['failed', 'failed']);
+    } finally {
+      closeWebSocket(agent.ws);
+    }
+  });
+
   it('still finds its picture after a cold start', async () => {
     const userId = newUserId('cold');
     const agent = await connectAgent(userId, FILM_MODELS);
@@ -237,6 +281,34 @@ describe('a long background run', () => {
       closeWebSocket(agent.ws);
     }
   });
+
+  it('is also passed by a single request behind one that waits for a busy node', async () => {
+    const userId = newUserId('blocked-turn');
+    const painter = await connectAgent(userId, capabilitiesWithModels(['image-test']), { deviceId: 'painter' });
+    const filmer = await connectAgent(userId, capabilitiesWithModels(['video-test']), { deviceId: 'filmer' });
+    try {
+      const film = { prompt: 'a take', model: 'video-test', kind: 'video' } as const;
+      await submitJob(painter.relay, userId, film);
+      await waitForWebSocketJson(filmer.ws);
+      let current = await submittedId(await submitJob(painter.relay, userId, PICTURE));
+      await waitForWebSocketJson(painter.ws);
+      await submitJob(painter.relay, userId, film);
+      for (let index = 0; index < 4; index += 1) await submitJob(painter.relay, userId, { ...PICTURE, prompt: `later ${String(index)}` });
+      const asked = await submittedId(await submitJob(painter.relay, userId, { prompt: 'just this one', model: 'image-test' }));
+      const order: string[] = [];
+      for (let index = 0; index < 2; index += 1) {
+        painter.ws.send(JSON.stringify({
+          type: 'result', job_id: current, success: true, image_url: relayAssetUrl(userId, `${current}.png`), seed: 1, generation_time_ms: 5,
+        }));
+        current = (await waitForWebSocketJson<{ job_id: string }>(painter.ws)).job_id;
+        order.push(current);
+      }
+      expect(order).toContain(asked);
+    } finally {
+      closeWebSocket(painter.ws);
+      closeWebSocket(filmer.ws);
+    }
+  });
 });
 
 describe('tool work', () => {
@@ -308,6 +380,73 @@ describe('tool work', () => {
       expect(stored).toMatchObject({ status: 'failed', error: TOOL_RESULT_TOO_LARGE_ERROR, result: null });
     } finally {
       closeWebSocket(agent.ws);
+    }
+  });
+
+  it('keeps the result of a node that had gone quiet when nobody was told it failed', async () => {
+    const userId = newUserId('tool-quiet');
+    const agent = await connectAgent(userId, FILM_TOOL);
+    try {
+      const statusOf = (toolId: string): Promise<string | undefined> =>
+        runInDurableObject(agent.relay, async (_instance, state) => (await state.storage.get<Tool>(`tool:${toolId}`))?.status);
+      const giveUp = (toolId: string): Promise<void> => runInDurableObject(agent.relay, async (_instance, state) => {
+        const tool = await state.storage.get<Tool>(`tool:${toolId}`);
+        await state.storage.put(`tool:${toolId}`, { ...tool, status: 'failed', error: 'Agent became unresponsive' });
+        (_instance as unknown as ColdRelay).tools.delete(toolId);
+      });
+      const finish = async (toolId: string): Promise<string | undefined> => {
+        agent.ws.send(JSON.stringify({ type: 'tool_result', tool_id: toolId, artifacts: [] }));
+        // The node is given its next work once the report was dealt with.
+        const next = await submittedId(await submitTool(agent.relay, userId, REQUEST));
+        expect(await waitForWebSocketJson<JsonRecord>(agent.ws)).toMatchObject({ type: 'tool_request', tool_id: next });
+        agent.ws.send(JSON.stringify({ type: 'tool_result', tool_id: next, artifacts: [] }));
+        await vi.waitFor(async () => { expect(await statusOf(next)).toBe('complete'); });
+        return statusOf(toolId);
+      };
+      const asks = await submittedId(await submitTool(agent.relay, userId, REQUEST));
+      await waitForWebSocketJson(agent.ws);
+      await giveUp(asks);
+      expect(await finish(asks)).toBe('complete');
+      captureWebhooks();
+      const told = await submittedId(await submitTool(agent.relay, userId, { ...REQUEST, webhook_url: 'https://hooks.example/told' }));
+      await waitForWebSocketJson(agent.ws);
+      await giveUp(told);
+      expect(await finish(told)).toBe('failed');
+    } finally {
+      closeWebSocket(agent.ws);
+    }
+  });
+
+  it('refuses a request too large to keep, and leaves nothing of it behind', async () => {
+    const userId = newUserId('tool-huge');
+    const agent = await connectAgent(userId, FILM_TOOL);
+    try {
+      const refused = await submitTool(agent.relay, userId, { ...REQUEST, inputs: { words: 'x'.repeat(3_000_000) } });
+      expect(refused.status).toBe(413);
+      expect(await readJson<JsonRecord>(refused)).toMatchObject({ error: TOOL_REQUEST_TOO_LARGE_ERROR });
+      const held = await runInDurableObject(agent.relay, (instance) => (instance as unknown as ColdRelay).tools.size);
+      expect(held).toBe(0);
+      const next = await submittedId(await submitTool(agent.relay, userId, REQUEST));
+      expect(await waitForWebSocketJson<JsonRecord>(agent.ws)).toMatchObject({ type: 'tool_request', tool_id: next });
+    } finally {
+      closeWebSocket(agent.ws);
+    }
+  });
+
+  it('does not hold up a node that signs in again while a slow client is told', async () => {
+    const userId = newUserId('tool-slow-client');
+    const agent = await connectAgent(userId, FILM_TOOL, { deviceId: 'same' });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>(() => undefined));
+    const toolId = await submittedId(await submitTool(agent.relay, userId, { ...REQUEST, webhook_url: 'https://hooks.example/slow' }));
+    await waitForWebSocketJson(agent.ws);
+    const again = await connectAgent(userId, FILM_TOOL, { deviceId: 'same' });
+    try {
+      const next = await submittedId(await submitTool(again.relay, userId, REQUEST));
+      expect(await waitForWebSocketJson<JsonRecord>(again.ws)).toMatchObject({ type: 'tool_request', tool_id: next });
+      const stored = await runInDurableObject(again.relay, (_instance, state) => state.storage.get<Tool>(`tool:${toolId}`));
+      expect(stored?.status).toBe('failed');
+    } finally {
+      closeWebSocket(again.ws);
     }
   });
 

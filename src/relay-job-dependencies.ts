@@ -13,7 +13,7 @@ type PictureRef = Pick<Job, 'request'>;
 
 /** True while a job names a picture job whose result it has not been given yet. */
 export function waitsForPicture(job: PictureRef): boolean {
-  return Boolean(job.request.input_image_job_id && !job.request.input_image_url);
+  return Boolean(job.request.input_image_job_id && !job.request.input_image_url?.trim());
 }
 
 function makesPicture(job: Job): boolean {
@@ -66,6 +66,13 @@ async function failForMissingPicture(ctx: RelayContext, job: Job): Promise<void>
  * up everything else in the queue.
  */
 export async function settlePictureDependencies(ctx: RelayContext): Promise<void> {
+  // A picture can itself start from a picture. When one fails, what waits for it may have been looked at already.
+  while (await failOrSupplyWaiting(ctx)) continue;
+}
+
+/** One look at every waiting job. True when one failed, which others may be waiting for. */
+async function failOrSupplyWaiting(ctx: RelayContext): Promise<boolean> {
+  let failed = false;
   const waiting = [...ctx.jobs.values()].filter((job) => job.status === 'queued' && waitsForPicture(job));
   for (const job of waiting) {
     const picture = await ctx.getJob(job.request.input_image_job_id as string);
@@ -78,6 +85,8 @@ export async function settlePictureDependencies(ctx: RelayContext): Promise<void
       await ctx.saveJob(job);
     } else {
       await failForMissingPicture(ctx, job);
+      failed = true;
     }
   }
+  return failed;
 }

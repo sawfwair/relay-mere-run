@@ -181,9 +181,62 @@ pub(crate) fn checked_prompt(prompt: &str) -> Result<&str> {
     Ok(prompt)
 }
 
-fn typed<T: serde::de::DeserializeOwned>(request: &ToolRequest) -> Result<T> {
-    serde_json::from_value(request.inputs.clone())
-        .with_context(|| format!("invalid {} inputs", request.command))
+/// What a tool is asked for. Each one names the files it would read, so that no
+/// tool can be added without saying so.
+pub(crate) trait Asked: serde::de::DeserializeOwned {
+    fn files(&self) -> Vec<&str>;
+}
+
+impl Asked for RetakeInputs {
+    fn files(&self) -> Vec<&str> {
+        vec![&self.source]
+    }
+}
+
+impl Asked for SharpenInputs {
+    fn files(&self) -> Vec<&str> {
+        vec![&self.image]
+    }
+}
+
+impl Asked for LayersInputs {
+    fn files(&self) -> Vec<&str> {
+        vec![&self.image]
+    }
+}
+
+impl Asked for SoundInputs {
+    fn files(&self) -> Vec<&str> {
+        Vec::new()
+    }
+}
+
+/// The only way to a tool's inputs. The files are checked on what was understood
+/// and not on the JSON, which can say the same thing in more than one shape.
+fn typed<T: Asked>(request: &ToolRequest, output_dir: &Path) -> Result<T> {
+    let inputs: T = serde_json::from_value(request.inputs.clone())
+        .with_context(|| format!("invalid {} inputs", request.command))?;
+    only_delivered_files(&inputs.files(), &output_dir.join("inputs"))?;
+    Ok(inputs)
+}
+
+/// Every file a request reads has to be one the relay delivered for it. A path
+/// written into the request itself could name anything on this computer, and what
+/// is made from it is uploaded.
+fn only_delivered_files(files: &[&str], delivered: &Path) -> Result<()> {
+    let delivered = delivered.canonicalize();
+    for path in files {
+        let inside = match (&delivered, Path::new(path).canonicalize()) {
+            (Ok(folder), Ok(file)) => file.starts_with(folder) && file.is_file(),
+            _ => false,
+        };
+        if !inside {
+            return Err(anyhow!(
+                "film work can only use files sent with the request"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn args<const N: usize>(values: [&str; N]) -> Vec<OsString> {
@@ -363,7 +416,7 @@ fn finished(command: &str, details: Value, artifacts: Vec<Value>) -> Result<Valu
 }
 
 async fn retake(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Result<Value> {
-    let inputs: RetakeInputs = typed(request)?;
+    let inputs: RetakeInputs = typed(request, output_dir)?;
     let source_has_sound = mp4_audio::has_sound(Path::new(&inputs.source))?;
     let keep_sound = inputs.keep_sound && source_has_sound;
     let output = output_dir.join("retake.mp4");
@@ -390,7 +443,7 @@ async fn retake(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Resu
 }
 
 async fn sharpen(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Result<Value> {
-    let inputs: SharpenInputs = typed(request)?;
+    let inputs: SharpenInputs = typed(request, output_dir)?;
     let output = output_dir.join("sharp.png");
     run_mere_run(binary, sharpen_args(&inputs, &output)?, "sharpening").await?;
     finished(
@@ -418,7 +471,7 @@ async fn people_in(image: &str, output_dir: &Path, binary: &Path) -> Vec<people:
 }
 
 async fn layers(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Result<Value> {
-    let inputs: LayersInputs = typed(request)?;
+    let inputs: LayersInputs = typed(request, output_dir)?;
     let directory = output_dir.join("layers");
     let people = match inputs.layer_count {
         Some(_) => Vec::new(),
@@ -441,7 +494,7 @@ async fn layers(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Resu
 }
 
 async fn sound(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Result<Value> {
-    let inputs: SoundInputs = typed(request)?;
+    let inputs: SoundInputs = typed(request, output_dir)?;
     let output = output_dir.join("sound.wav");
     run_mere_run(binary, sound_args(&inputs, &output)?, "making the sound").await?;
     finished(
@@ -452,7 +505,7 @@ async fn sound(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Resul
 }
 
 async fn camera(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Result<Value> {
-    let inputs: world_move::MoveInputs = typed(request)?;
+    let inputs: world_move::MoveInputs = typed(request, output_dir)?;
     let made = world_move::run(&inputs, output_dir, binary, WORLD_MODEL, WORLD_BASE_MODEL).await?;
     finished(
         CAMERA_COMMAND,
@@ -470,7 +523,7 @@ async fn camera(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Resu
 }
 
 async fn perform(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Result<Value> {
-    let inputs: performance::PerformInputs = typed(request)?;
+    let inputs: performance::PerformInputs = typed(request, output_dir)?;
     let made = performance::run(&inputs, output_dir, binary).await?;
     let items = made
         .files
@@ -483,35 +536,7 @@ async fn perform(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Res
     finished(PERFORM_COMMAND, made.details, items)
 }
 
-/// Every file a request reads has to be one the relay delivered for it. A path
-/// written into the request itself could name anything on this computer, and what
-/// is made from it is uploaded.
-fn only_delivered_files(request: &ToolRequest, delivered: &Path) -> Result<()> {
-    let named = ["source", "image"]
-        .iter()
-        .filter_map(|key| request.inputs.get(*key));
-    let voices = request.inputs.get("voices").and_then(Value::as_array);
-    let voices = voices
-        .into_iter()
-        .flatten()
-        .filter_map(|voice| voice.get("audio"));
-    let delivered = delivered.canonicalize();
-    for path in named.chain(voices).filter_map(Value::as_str) {
-        let inside = match (&delivered, Path::new(path).canonicalize()) {
-            (Ok(folder), Ok(file)) => file.starts_with(folder) && file.is_file(),
-            _ => false,
-        };
-        if !inside {
-            return Err(anyhow!(
-                "film work can only use files sent with the request"
-            ));
-        }
-    }
-    Ok(())
-}
-
 pub async fn run(request: &ToolRequest, output_dir: &Path) -> Result<Value> {
-    only_delivered_files(request, &output_dir.join("inputs"))?;
     run_with_binary(request, output_dir, &resolve_mere_run_binary().await).await
 }
 
@@ -539,6 +564,11 @@ mod tests {
         args.into_iter()
             .map(|arg| arg.into_string().expect("utf-8"))
             .collect()
+    }
+
+    /// A request's inputs alone, for tests of what they turn into. No file is looked at.
+    fn understood<T: Asked>(request: &ToolRequest) -> Result<T> {
+        Ok(serde_json::from_value(request.inputs.clone())?)
     }
 
     fn request(command: &str, inputs: Value) -> ToolRequest {
@@ -576,7 +606,7 @@ mod tests {
 
     #[test]
     fn a_retake_keeps_the_sound_and_puts_the_words_last() {
-        let inputs: RetakeInputs = typed(&request(
+        let inputs: RetakeInputs = understood(&request(
             RETAKE_COMMAND,
             json!({
                 "source": "/in/take.mp4", "prompt": "--she looks up",
@@ -618,14 +648,14 @@ mod tests {
             json!({ "source": "a", "prompt": "  ", "start_seconds": 0, "end_seconds": 1 }),
             json!({ "source": "a", "prompt": "x", "start_seconds": 0, "end_seconds": 1, "model": "/tmp/other" }),
         ] {
-            let inputs: RetakeInputs = typed(&request(RETAKE_COMMAND, inputs)).expect("typed");
+            let inputs: RetakeInputs = understood(&request(RETAKE_COMMAND, inputs)).expect("typed");
             assert!(retake_args(&inputs, true, Path::new("/out.mp4")).is_err());
         }
     }
 
     #[test]
     fn sharpening_and_layers_stay_inside_what_the_models_take() {
-        let sharpen: SharpenInputs = typed(&request(
+        let sharpen: SharpenInputs = understood(&request(
             SHARPEN_COMMAND,
             json!({ "image": "/in/board.png" }),
         ))
@@ -645,14 +675,14 @@ mod tests {
                 "--quiet"
             ]
         );
-        let odd: SharpenInputs = typed(&request(
+        let odd: SharpenInputs = understood(&request(
             SHARPEN_COMMAND,
             json!({ "image": "a", "scale": 3 }),
         ))
         .expect("typed");
         assert!(sharpen_args(&odd, Path::new("/out.png")).is_err());
 
-        let layers: LayersInputs = typed(&request(
+        let layers: LayersInputs = understood(&request(
             LAYERS_COMMAND,
             json!({ "image": "/in/board.png", "layer_count": 4, "seed": 3 }),
         ))
@@ -677,14 +707,14 @@ mod tests {
                 "/out/layers"
             ]
         );
-        let many: LayersInputs = typed(&request(
+        let many: LayersInputs = understood(&request(
             LAYERS_COMMAND,
             json!({ "image": "a", "layer_count": 9 }),
         ))
         .expect("typed");
         assert!(layers_args(&many, &[], Path::new("/out")).is_err());
         let open: LayersInputs =
-            typed(&request(LAYERS_COMMAND, json!({ "image": "/in/a.png" }))).expect("typed");
+            understood(&request(LAYERS_COMMAND, json!({ "image": "/in/a.png" }))).expect("typed");
         let (command, count) = layers_args(
             &open,
             &[[0, 10, 500, 999], [600, 100, 900, 800]],
@@ -706,7 +736,7 @@ mod tests {
 
     #[test]
     fn a_sound_is_made_with_ltx_and_has_a_length() {
-        let inputs: SoundInputs = typed(&request(
+        let inputs: SoundInputs = understood(&request(
             SOUND_COMMAND,
             json!({ "prompt": "rain on glass", "duration_seconds": 4.5 }),
         ))
@@ -726,25 +756,29 @@ mod tests {
                 "rain on glass"
             ]
         );
-        let long: SoundInputs = typed(&request(
+        let long: SoundInputs = understood(&request(
             SOUND_COMMAND,
             json!({ "prompt": "rain", "duration_seconds": 45 }),
         ))
         .expect("typed");
         assert!(sound_args(&long, Path::new("/out.wav")).is_err());
         let open: SoundInputs =
-            typed(&request(SOUND_COMMAND, json!({ "prompt": "rain" }))).expect("typed");
+            understood(&request(SOUND_COMMAND, json!({ "prompt": "rain" }))).expect("typed");
         let args = strings(sound_args(&open, Path::new("/out.wav")).expect("args"));
         assert!(!args.contains(&"--duration".to_string()));
     }
 
     #[test]
     fn unknown_inputs_and_commands_are_refused() {
-        assert!(typed::<SharpenInputs>(&request(
-            SHARPEN_COMMAND,
-            json!({ "image": "a", "model_path": "/tmp/other" })
-        ))
-        .is_err());
+        let error = typed::<SharpenInputs>(
+            &request(
+                SHARPEN_COMMAND,
+                json!({ "image": "a", "model_path": "/tmp/other" }),
+            ),
+            Path::new("/tmp"),
+        )
+        .expect_err("refused");
+        assert!(error.to_string().starts_with("invalid"), "{error}");
     }
 
     #[test]
@@ -776,7 +810,7 @@ mod tests {
     fn workspace(name: &str) -> std::path::PathBuf {
         let root = std::env::temp_dir().join(format!("film-tools-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).expect("workspace");
+        std::fs::create_dir_all(root.join("inputs")).expect("workspace");
         root
     }
 
@@ -797,7 +831,7 @@ mod tests {
     #[cfg(unix)]
     async fn retake_a_take(name: &str, sound: bool, keep: bool) -> (Value, String, bool) {
         let root = workspace(name);
-        let source = root.join("take.mp4");
+        let source = root.join("inputs/take.mp4");
         std::fs::write(&source, crate::mp4_audio::tests::take(sound)).expect("take");
         // The runtime always writes a sound track, whatever it was given.
         std::fs::write(root.join("made.mp4"), crate::mp4_audio::tests::take(true)).expect("made");
@@ -856,7 +890,8 @@ mod tests {
                 root.display()
             ),
         );
-        let image = root.join("board.png");
+        let image = root.join("inputs/board.png");
+        std::fs::write(&image, b"x").expect("board");
         let made = run_with_binary(
             &request(LAYERS_COMMAND, json!({ "image": image })),
             &root,
@@ -883,34 +918,66 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn only_files_sent_with_the_request_are_read() {
         let root = workspace("delivered");
         let inputs = root.join("inputs");
-        std::fs::create_dir_all(&inputs).expect("inputs");
-        std::fs::write(root.join("private.png"), b"x").expect("file");
+        std::fs::write(root.join("private.wav"), b"x").expect("file");
         std::fs::write(inputs.join("000-board.png"), b"x").expect("file");
-        let named = |path: std::path::PathBuf| request(LAYERS_COMMAND, json!({ "image": path }));
-        assert!(only_delivered_files(&named(inputs.join("000-board.png")), &inputs).is_ok());
+        std::os::unix::fs::symlink(root.join("private.wav"), inputs.join("link.wav"))
+            .expect("link");
+        let binary = stand_in(&root, "touch \"$0.started\"");
+        let sent = inputs.join("000-board.png");
+        assert!(only_delivered_files(&[sent.to_str().expect("path")], &inputs).is_ok());
+        assert!(only_delivered_files(&[], &root.join("none")).is_ok());
         for path in [
-            root.join("private.png"),
-            inputs.join("../private.png"),
+            root.join("private.wav"),
+            inputs.join("../private.wav"),
+            inputs.join("link.wav"),
             inputs.join("gone.png"),
             inputs.clone(),
             "/dev/zero".into(),
         ] {
-            assert!(
-                only_delivered_files(&named(path.clone()), &inputs).is_err(),
-                "{path:?}"
-            );
+            let scenes = json!([{ "lines": [{ "speaker": "a", "text": "Hello." }] }]);
+            // The same request can be written with names or as plain lists.
+            for (command, asked) in [
+                (LAYERS_COMMAND, json!({ "image": path })),
+                (SHARPEN_COMMAND, json!({ "image": path })),
+                (SHARPEN_COMMAND, json!([path, 2, 2])),
+                (
+                    RETAKE_COMMAND,
+                    json!({ "source": path, "prompt": "she looks up", "start_seconds": 1, "end_seconds": 2 }),
+                ),
+                (
+                    RETAKE_COMMAND,
+                    json!([path, "she looks up", 1, 2, true, null, null]),
+                ),
+                (
+                    CAMERA_COMMAND,
+                    json!({ "image": path, "prompt": "a harbour", "moves": ["forward"], "seconds": 5, "width": 1280, "height": 704 }),
+                ),
+                (
+                    PERFORM_COMMAND,
+                    json!({ "scenes": scenes, "voices": [{ "speaker": "a", "text": "b", "audio": path }] }),
+                ),
+                (
+                    PERFORM_COMMAND,
+                    json!({ "scenes": scenes, "voices": [["a", path, "b"]] }),
+                ),
+                (PERFORM_COMMAND, json!([scenes, [["a", path, "b"]], 0])),
+            ] {
+                let error = run_with_binary(&request(command, asked.clone()), &root, &binary)
+                    .await
+                    .expect_err("refused");
+                assert_eq!(
+                    error.to_string(),
+                    "film work can only use files sent with the request",
+                    "{asked}"
+                );
+            }
         }
-        let voice = request(
-            PERFORM_COMMAND,
-            json!({ "scenes": [], "voices": [{ "speaker": "a", "text": "b", "audio": "/dev/zero" }] }),
-        );
-        assert!(run(&voice, &root).await.is_err());
-        let sound = request(SOUND_COMMAND, json!({ "prompt": "rain" }));
-        assert!(only_delivered_files(&sound, &root.join("none")).is_ok());
+        assert!(!root.join("mere.run.started").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 

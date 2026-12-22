@@ -484,22 +484,29 @@ async function scheduleWebhookIfNeeded<T>(
   await attemptWebhookDelivery(ctx, descriptor, descriptor.event, existingState?.attempts ?? 0);
 }
 
-/** Leaves a job's webhook to the next alarm, for a caller that must not wait for the client to answer. */
-export async function queueJobWebhook(ctx: RelayContext, job: Job): Promise<void> {
-  const event = getWebhookEventForJobStatus(job.status);
-  if (!job.webhook_url || job.webhook_sent || !event) return;
+/** Leaves a webhook to the next alarm, for a caller that must not wait for the client to answer. */
+async function queueWebhook<T>(ctx: RelayContext, descriptor: WebhookDescriptor<T>): Promise<void> {
+  if (!descriptor.webhookUrl || descriptor.webhookSent || !descriptor.event) return;
   const state: WebhookDeliveryState = {
-    kind: 'job',
-    work_id: job.job_id,
-    job_id: job.job_id,
-    webhook_url: job.webhook_url,
-    event,
+    kind: descriptor.kind,
+    work_id: descriptor.id,
+    job_id: descriptor.kind === 'job' ? descriptor.id : undefined,
+    webhook_url: descriptor.webhookUrl,
+    event: descriptor.event,
     attempts: 0,
     next_attempt_at: Date.now(),
     last_error: null,
   };
-  await ctx.storage.put(getWebhookStateKey('job', job.job_id), state);
+  await ctx.storage.put(getWebhookStateKey(descriptor.kind, descriptor.id), state);
   await scheduleNextRelayAlarm(ctx);
+}
+
+export async function queueJobWebhook(ctx: RelayContext, job: Job): Promise<void> {
+  await queueWebhook(ctx, getJobDescriptor(job));
+}
+
+export async function queueToolWebhook(ctx: RelayContext, tool: Tool): Promise<void> {
+  await queueWebhook(ctx, getToolDescriptor(tool));
 }
 
 export async function scheduleJobWebhookIfNeeded(

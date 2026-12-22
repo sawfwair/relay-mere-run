@@ -9,6 +9,9 @@ use std::path::Path;
 
 /// A `moov` box larger than this is not a take this node made.
 const MAX_MOOV_BYTES: u64 = 64 * 1024 * 1024;
+/// Nor is one with more boxes than this side by side. A file of nothing but tiny
+/// ones would otherwise be read box by box for minutes.
+const MAX_BOXES: usize = 10_000;
 
 #[derive(Debug, Clone, Copy)]
 struct AtomSpan {
@@ -32,7 +35,7 @@ fn be_u64(bytes: &[u8], at: usize) -> Option<u64> {
 fn atoms(bytes: &[u8], start: usize, end: usize) -> Vec<AtomSpan> {
     let mut spans = Vec::new();
     let mut at = start;
-    while at + 8 <= end {
+    while at + 8 <= end && spans.len() < MAX_BOXES {
         let Some(kind) = bytes
             .get(at + 4..at + 8)
             .and_then(|raw| raw.try_into().ok())
@@ -93,7 +96,10 @@ fn sound_tracks(moov: &[u8]) -> Vec<usize> {
 fn read_moov(file: &mut File) -> Result<(u64, Vec<u8>)> {
     let length = file.metadata()?.len();
     let mut at = 0_u64;
-    while at + 8 <= length {
+    for _ in 0..MAX_BOXES {
+        if at + 8 > length {
+            break;
+        }
         let mut header = [0_u8; 16];
         let available = usize::try_from((length - at).min(16))?;
         file.seek(SeekFrom::Start(at))?;
@@ -228,5 +234,20 @@ pub(crate) mod tests {
             assert!(has_sound(&path).is_err(), "{name}");
             let _ = std::fs::remove_file(path);
         }
+    }
+
+    #[test]
+    fn a_file_of_nothing_but_tiny_boxes_is_given_up_on() {
+        let path = std::env::temp_dir().join(format!("tiny-boxes-{}.mp4", std::process::id()));
+        let mut bytes = b"\0\0\0\x08free".repeat(MAX_BOXES);
+        bytes.extend(take(true));
+        std::fs::write(&path, &bytes).expect("file");
+        let found = has_sound(&path);
+        // The same take is found when it is not buried.
+        std::fs::write(&path, &bytes[8 * (MAX_BOXES / 2)..]).expect("file");
+        let shorter = has_sound(&path);
+        let _ = std::fs::remove_file(&path);
+        assert!(found.is_err());
+        assert!(shorter.expect("readable"));
     }
 }

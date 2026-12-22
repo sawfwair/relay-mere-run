@@ -6,12 +6,12 @@
 use anyhow::{anyhow, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::film_tools::command_output;
-use crate::line_finder::{find, Found, Heard};
+use crate::film_tools::{command_output, Asked};
+use crate::line_finder::{find, plainly_heard, Found, Heard};
 use crate::mererun::parse_timestamped_transcript;
 use crate::pcm::Sound;
 
@@ -26,6 +26,10 @@ const MAX_PART_SPEAKERS: usize = 16;
 /// The model takes 30 seconds of voices to sound like.
 const MAX_REFERENCE_SECONDS: f64 = 28.0;
 const REFERENCE_PAUSE_SECONDS: f64 = 0.4;
+/// A voice file larger than this is longer than the model takes, whatever is in it.
+const MAX_VOICE_BYTES: u64 = 24 * 1024 * 1024;
+/// All voices together stay in memory for the whole performance: 128 MB of them.
+const MAX_VOICE_SAMPLES: usize = 64 * 1024 * 1024;
 /// A voice is best known by a line about this long.
 const GOOD_VOICE_SECONDS: f64 = 6.0;
 const MIN_VOICE_SECONDS: f64 = 1.0;
@@ -68,6 +72,15 @@ struct KnownVoice {
     speaker: String,
     audio: String,
     text: String,
+}
+
+impl Asked for PerformInputs {
+    fn files(&self) -> Vec<&str> {
+        self.voices
+            .iter()
+            .map(|voice| voice.audio.as_str())
+            .collect()
+    }
 }
 
 struct Voice {
@@ -121,10 +134,53 @@ fn check(inputs: &PerformInputs) -> Result<()> {
         .iter()
         .flat_map(|scene| scene.lines.iter().map(|line| &line.text))
         .chain(inputs.voices.iter().map(|voice| &voice.text));
+    if inputs.voices.len() > MAX_LINES {
+        return Err(anyhow!(
+            "a performance has at most {MAX_LINES} known voices"
+        ));
+    }
     if said.into_iter().any(|text| text.contains("<|")) {
         return Err(anyhow!("a line cannot contain the model's own marks"));
     }
     Ok(())
+}
+
+/// The people who speak now and have been heard before. A voice the model could
+/// not take is refused: left out quietly, its owner would sound like someone else.
+async fn known_voices(inputs: &PerformInputs) -> Result<Cast> {
+    let speaking: HashSet<&str> = inputs
+        .scenes
+        .iter()
+        .flat_map(|scene| &scene.lines)
+        .map(|line| line.speaker.as_str())
+        .collect();
+    let (mut cast, mut held) = (Cast::new(), 0);
+    for voice in &inputs.voices {
+        if !speaking.contains(voice.speaker.as_str()) {
+            continue;
+        }
+        let unread = "a voice to sound like could not be read";
+        let size = tokio::fs::metadata(&voice.audio)
+            .await
+            .context(unread)?
+            .len();
+        let too_long =
+            || anyhow!("a voice to sound like has at most {MAX_REFERENCE_SECONDS} seconds");
+        if size > MAX_VOICE_BYTES {
+            return Err(too_long());
+        }
+        let sound = Sound::from_wav(&tokio::fs::read(&voice.audio).await.context(unread)?)?;
+        if sound.seconds() > MAX_REFERENCE_SECONDS {
+            return Err(too_long());
+        }
+        held += sound.samples.len();
+        if held > MAX_VOICE_SAMPLES {
+            return Err(anyhow!("these are too many voices to sound like at once"));
+        }
+        let text = voice.text.clone();
+        cast.insert(voice.speaker.clone(), Voice { sound, text });
+    }
+    Ok(cast)
 }
 
 /// Scenes stay whole unless one is longer than the model takes.
@@ -175,8 +231,12 @@ fn reference(part: &Part, cast: &Cast) -> Option<(Sound, String)> {
         let Some(voice) = cast.get(*speaker) else {
             continue;
         };
-        let seconds = sound.seconds() + REFERENCE_PAUSE_SECONDS + voice.sound.seconds();
-        if seconds > MAX_REFERENCE_SECONDS {
+        let pause = if sound.samples.is_empty() {
+            0.0
+        } else {
+            REFERENCE_PAUSE_SECONDS
+        };
+        if sound.seconds() + pause + voice.sound.seconds() > MAX_REFERENCE_SECONDS {
             continue;
         }
         sound.join(&voice.sound, REFERENCE_PAUSE_SECONDS);
@@ -221,8 +281,17 @@ async fn listen(binary: &Path, recording: &Path) -> Result<Vec<Heard>> {
         .collect())
 }
 
-/// Remembers how people sound who had not spoken before.
-fn remember(cast: &mut Cast, part: &Part, sound: &Sound, found: &[Found]) {
+/// One part as it was spoken.
+struct Spoken {
+    sound: Sound,
+    found: Vec<Found>,
+    /// The lines whose own words were heard, and not only taken from where they are.
+    heard: Vec<bool>,
+}
+
+/// Remembers how people sound who had not spoken before. Only a line that was
+/// heard counts: the words go along with the voice, so they have to be right.
+fn remember(cast: &mut Cast, part: &Part, spoken: &Spoken) {
     for speaker in part.speakers() {
         if cast.contains_key(speaker) {
             continue;
@@ -230,11 +299,11 @@ fn remember(cast: &mut Cast, part: &Part, sound: &Sound, found: &[Found]) {
         let own = part
             .lines
             .iter()
-            .zip(found)
-            .filter(|(line, _)| line.speaker == speaker)
-            .filter_map(|(line, place)| {
+            .zip(spoken.found.iter().zip(&spoken.heard))
+            .filter(|(line, (_, heard))| line.speaker == speaker && **heard)
+            .filter_map(|(line, (place, _))| {
                 let (start, end) = (*place)?;
-                let clip = sound.part(start, end);
+                let clip = spoken.sound.part(start, end);
                 (MIN_VOICE_SECONDS..=MAX_REFERENCE_SECONDS)
                     .contains(&clip.seconds())
                     .then(|| Voice {
@@ -261,7 +330,7 @@ impl Stage<'_> {
         number: usize,
         cast: &Cast,
         seed: u64,
-    ) -> Result<(Sound, Vec<Found>)> {
+    ) -> Result<Spoken> {
         let speakers = part.speakers();
         let text = part
             .lines
@@ -278,7 +347,7 @@ impl Stage<'_> {
             .as_ref()
             .map(|(_, words)| (reference_path.as_path(), words.as_str()));
         let lines: Vec<String> = part.lines.iter().map(|line| line.text.clone()).collect();
-        let mut best: Option<(Sound, Vec<Found>)> = None;
+        let mut best: Option<Spoken> = None;
         for attempt in 0..TRIES {
             let raw = self
                 .directory
@@ -289,14 +358,20 @@ impl Stage<'_> {
                 .await
                 .context("mere.run finished without the recording it was asked for")?;
             let sound = Sound::from_wav(&bytes)?;
-            let found = find(&sound, &lines, &listen(self.binary, &raw).await?);
+            let said = listen(self.binary, &raw).await?;
+            let found = find(&sound, &lines, &said);
             let count = |all: &[Found]| all.iter().flatten().count();
             let whole = count(&found) == lines.len();
             if best
                 .as_ref()
-                .is_none_or(|(_, before)| count(&found) > count(before))
+                .is_none_or(|before| count(&found) > count(&before.found))
             {
-                best = Some((sound, found));
+                let heard = plainly_heard(&lines, &said);
+                best = Some(Spoken {
+                    sound,
+                    found,
+                    heard,
+                });
             }
             if whole {
                 break;
@@ -353,19 +428,7 @@ impl Recordings {
 
 pub async fn run(inputs: &PerformInputs, output_dir: &Path, binary: &Path) -> Result<Performed> {
     check(inputs)?;
-    let mut cast = Cast::new();
-    for voice in &inputs.voices {
-        let bytes = tokio::fs::read(&voice.audio)
-            .await
-            .context("a voice to sound like could not be read")?;
-        cast.insert(
-            voice.speaker.clone(),
-            Voice {
-                sound: Sound::from_wav(&bytes)?,
-                text: voice.text.clone(),
-            },
-        );
-    }
+    let mut cast = known_voices(inputs).await?;
     let stage = Stage {
         binary,
         directory: output_dir,
@@ -374,17 +437,17 @@ pub async fn run(inputs: &PerformInputs, output_dir: &Path, binary: &Path) -> Re
     for (index, part) in parts(&inputs.scenes).iter().enumerate() {
         let number = index + 1;
         let seed = inputs.seed.wrapping_add(index as u64);
-        let (sound, found) = stage.perform(part, number, &cast, seed).await?;
-        remember(&mut cast, part, &sound, &found);
+        let spoken = stage.perform(part, number, &cast, seed).await?;
+        remember(&mut cast, part, &spoken);
         let mut lines = Vec::new();
-        for (offset, place) in found.iter().enumerate() {
+        for (offset, place) in spoken.found.iter().enumerate() {
             match place {
                 Some((start, end)) => lines.push((part.first + offset, *start, *end)),
                 None => missing.push(part.first + offset),
             }
         }
         if !lines.is_empty() {
-            made.add(output_dir, &sound, &lines).await?;
+            made.add(output_dir, &spoken.sound, &lines).await?;
         }
     }
     made.close(output_dir).await?;
@@ -511,6 +574,45 @@ mod tests {
         assert!(reference(part, &Cast::new()).is_none());
     }
 
+    #[tokio::test]
+    async fn a_voice_the_model_cannot_take_is_refused_and_a_stranger_is_not_read() {
+        let root = std::env::temp_dir().join(format!("perform-voices-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("directory");
+        let asked = |speaker: &str, seconds: usize| {
+            let path = root.join(format!("{speaker}-{seconds}.wav"));
+            let samples = vec![1; 8000 * seconds];
+            std::fs::write(
+                &path,
+                Sound {
+                    rate: 8000,
+                    samples,
+                }
+                .to_wav(),
+            )
+            .expect("sound");
+            json!({ "speaker": speaker, "audio": path, "text": "Hello." })
+        };
+        let (fits, long, stranger) = (asked("mara", 28), asked("mara", 29), asked("nobody", 29));
+        let with = |voices: Value| {
+            inputs(
+                json!({ "scenes": [{ "lines": [{ "speaker": "mara", "text": "Hello." }] }], "voices": voices }),
+            )
+        };
+        let ask = with(json!([stranger, fits]));
+        let cast = known_voices(&ask).await.expect("voices");
+        assert_eq!(cast.len(), 1);
+        // The longest one that is taken is also used.
+        assert!(reference(&parts(&ask.scenes)[0], &cast).is_some());
+        let refused = known_voices(&with(json!([long]))).await.err();
+        assert_eq!(
+            refused.expect("refused").to_string(),
+            "a voice to sound like has at most 28 seconds"
+        );
+        let many = vec![json!({ "speaker": "mara", "audio": "x", "text": "x" }); 401];
+        assert!(check(&with(json!(many))).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_new_voice_is_remembered_by_its_best_line() {
         let inputs = inputs(json!({ "scenes": [{ "lines": [
@@ -522,15 +624,20 @@ mod tests {
             samples: vec![1; 9000],
         };
         let mut cast = Cast::new();
-        remember(
-            &mut cast,
-            part,
-            &sound,
-            &[Some((0, 1200)), Some((1500, 7000)), Some((7100, 7400))],
-        );
+        let mut spoken = Spoken {
+            sound,
+            found: vec![Some((0, 1200)), Some((1500, 7000)), Some((7100, 7400))],
+            heard: vec![true; 3],
+        };
+        remember(&mut cast, part, &spoken);
         assert_eq!(cast["mara"].text, "A line of a good length.");
         // Too short to know a voice by.
         assert!(!cast.contains_key("arthur"));
+        // Nor by a line that was only guessed at, however good its length.
+        spoken.heard[1] = false;
+        let mut cast = Cast::new();
+        remember(&mut cast, part, &spoken);
+        assert_eq!(cast["mara"].text, "No.");
     }
 
     #[test]

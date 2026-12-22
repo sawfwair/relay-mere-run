@@ -10,7 +10,7 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::{Child, Command};
 
-use crate::film_tools::{checked_prompt, failure_reason};
+use crate::film_tools::{checked_prompt, failure_reason, Asked};
 
 const FPS: f64 = 16.0;
 const MIN_SECONDS: f64 = 2.0;
@@ -21,6 +21,8 @@ const MAX_HEIGHT: u32 = 704;
 /// The server answers its health check before it loads a model.
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 const MOVE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+/// A killed server is gone in a moment, unless it holds a great deal of memory.
+const END_TIMEOUT: Duration = Duration::from_secs(20);
 const START_TRIES: usize = 4;
 const POLL_EVERY: Duration = Duration::from_secs(2);
 
@@ -36,6 +38,12 @@ pub struct MoveInputs {
     height: u32,
     #[serde(default)]
     seed: Option<u64>,
+}
+
+impl Asked for MoveInputs {
+    fn files(&self) -> Vec<&str> {
+        vec![&self.image]
+    }
 }
 
 #[derive(Debug)]
@@ -190,6 +198,23 @@ impl WorldServer {
         if let Some(group) = self.group.take() {
             // The shell's watcher lives until the pipe closes, so the number is still this group's.
             unsafe { libc::killpg(group, libc::SIGKILL) };
+        }
+    }
+
+    /// Stops the server and waits until the system has taken it down. Its memory is
+    /// wanted for the next piece of work, and the shell can be gone before it is.
+    async fn end(mut self) {
+        #[cfg(unix)]
+        let group = self.group;
+        self.kill();
+        let _ = self.child.wait().await;
+        #[cfg(unix)]
+        if let Some(group) = group {
+            let deadline = tokio::time::Instant::now() + END_TIMEOUT;
+            // Signal 0 only asks whether anyone in the group is left.
+            while unsafe { libc::killpg(group, 0) } == 0 && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
         }
     }
 
@@ -380,9 +405,7 @@ pub async fn run(
     };
     server.save(&id, "output", &made.video).await?;
     server.save(&id, "terminal-frame", &made.last_frame).await?;
-    server.kill();
-    // Its memory is wanted for the next piece of work.
-    let _ = server.child.wait().await;
+    server.end().await;
     Ok(made)
 }
 

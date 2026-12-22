@@ -2,6 +2,7 @@ import type { AgentInfo, GraphJob } from './types';
 import type { RelayContext, WebSocketAttachment } from './relay-context';
 import { buildChatReceiptBase, buildGraphReceipt } from './relay-receipts';
 import { OPEN_JOB_PREFIX } from './relay-job-recovery';
+import { queueToolWebhook } from './relay-webhooks';
 
 export function getWebSocketAttachment(ws: WebSocket): WebSocketAttachment | null {
   return ws.deserializeAttachment() as WebSocketAttachment | null;
@@ -293,8 +294,9 @@ export async function failInProgressWork(
     tool.completed_at = completedAt;
     await ctx.saveTool(tool);
     ctx.tools.delete(tool.tool_id);
-    // As for a job: the client is waiting on this work, so tell it.
-    await ctx.scheduleToolWebhookIfNeeded(tool);
+    // The client is waiting on this work, so tell it. A node signing in and the
+    // whole queue can be behind this, so neither waits for the client to answer.
+    await queueToolWebhook(ctx, tool);
     return;
   }
 

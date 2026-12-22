@@ -187,6 +187,8 @@ is deleted once delivered.
 
 `background: true` puts a job in its own queue, which takes turns with
 everything else. A forty-shot run no longer makes one retake wait for all forty.
+On its turn a queue offers everything it has until something can start, so work
+that waits for a busy node or a picture does not cost the rest its turn.
 Both fields are ignored by older relays, so `/api/status` reports
 `job_dependencies: 1` and a client must check it before relying on either.
 
@@ -215,7 +217,9 @@ or crashes.
 A film request may only read files the relay delivered for it. Its inputs come
 from outside, and a path written straight into them could otherwise name any
 file on the computer, whose contents would then be uploaded as part of the
-result.
+result. The paths are checked on the parsed request, in the one function every
+tool gets its inputs from: the JSON can say the same thing in more than one
+shape, and a check of the JSON missed one of them.
 
 Layers are planned from the people in the picture (`people.rs`). Left to choose,
 the layer model lifts out what stands out most: in a trial it took a phone on the
@@ -238,10 +242,20 @@ wait for an answer that could not be saved.
 The whole film is one job. That is what lets a voice stay the same: the first
 clear line each person speaks becomes the reference for the parts after it.
 A part in which a line cannot be found is tried once more with another seed, and
-lines that are still missing are listed rather than guessed at.
+lines that are still missing are listed rather than guessed at. Speech in the
+right place counts as a line only when some of its words were heard. Two kinds of
+line are taken by their place alone: one or two words, which are often misheard
+whole, and languages written in letters the transcriber does not know. Neither
+is ever used as someone's voice for later parts.
 
 ## Tool Work Survives A Restart
 
 Tool work now has the same open-work index and orphan check as generation jobs,
 so a deploy or hibernation no longer strands a queued tool, and a tool whose
-node went away sends its webhook.
+node went away sends its webhook. That webhook goes out with the next alarm: the
+failure is found while a node signs in or the queue is being handed out, and a
+client that answers slowly must not hold either up.
+
+Once a client has been told how a tool ended, a late report changes nothing. A
+tool without a webhook can still finish after its node was given up on, because
+its client only finds out by asking.

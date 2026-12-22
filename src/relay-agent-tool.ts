@@ -19,10 +19,12 @@ export const TOOL_RESULT_TOO_LARGE_ERROR = 'The result was too large for Relay t
 /**
  * A node can still report work that was cancelled or given up on meanwhile. The
  * client has been told, so that stands. The node is freed only if it was given
- * nothing else since.
+ * nothing else since. A client that asks instead of being told loses nothing when
+ * a node that had gone quiet did the work after all, so that result is kept.
  */
-async function isSettled(ctx: RelayContext, tool: Tool): Promise<boolean> {
+async function isSettled(ctx: RelayContext, tool: Tool, isResult = false): Promise<boolean> {
   if (tool.status === 'processing') return false;
+  if (isResult && tool.status === 'failed' && !tool.webhook_url) return false;
   console.warn(`Ignoring a late report for tool ${tool.tool_id}, which is ${tool.status}`);
   releaseAgent(ctx, tool.agent_id, tool.tool_id);
   await ctx.assignQueuedWork();
@@ -76,7 +78,7 @@ export async function handleToolResult(
     return;
   }
 
-  if (await isSettled(ctx, tool)) return;
+  if (await isSettled(ctx, tool, true)) return;
 
   // Each artifact URL must be the stored object the relay returned from upload.
   const foreignArtifact = (msg.artifacts ?? []).find(

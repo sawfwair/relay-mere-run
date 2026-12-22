@@ -1138,13 +1138,16 @@ export async function assignQueuedWork(ctx: RelayContext): Promise<void> {
   const start = last ? (keys.indexOf(last) + 1) % Math.max(1, keys.length) : 0;
   const ordered = [...keys.slice(start), ...keys.slice(0, start)];
   for (;;) {
-    let more = false;
+    let assigned = false;
     for (const key of ordered) {
-      const work = groups.get(key)?.shift();
-      if (!work) continue;
-      more = true;
-      if (await assignWork(ctx, work)) await ctx.storage.put('relay:queue-turn', key);
+      // Work that has no free node, or waits for its picture, does not cost its queue the turn.
+      for (let work = groups.get(key)?.shift(); work; work = groups.get(key)?.shift()) {
+        if (!await assignWork(ctx, work)) continue;
+        await ctx.storage.put('relay:queue-turn', key);
+        assigned = true;
+        break;
+      }
     }
-    if (!more) return;
+    if (!assigned) return;
   }
 }
