@@ -24,6 +24,8 @@ const submitJobRequestObjectSchema = z.object({
   seed: z.number().optional(),
   input_image_url: z.string().optional(),
   input_image_data: z.string().optional(),
+  input_image_job_id: z.string().regex(/^job_[a-f0-9-]{12}$/u).optional(),
+  background: z.boolean().optional(),
   input_strength: z.number().optional(),
   reference_image_urls: z.array(z.string()).optional(),
   required_device_id: z.string().trim().min(1).max(200).optional(),
@@ -58,11 +60,19 @@ const submitJobRequestObjectSchema = z.object({
 function validateEndImageRequest(
   request: Pick<
     SubmitJobRequest,
-    'end_image_url' | 'end_image_strength' | 'input_image_url' | 'input_image_data'
+    'end_image_url' | 'end_image_strength' | 'input_image_url' | 'input_image_data' | 'input_image_job_id'
   >,
   context: z.RefinementCtx
 ): void {
-  const hasStartImage = Boolean(request.input_image_url?.trim() || request.input_image_data?.trim());
+  const hasGivenImage = Boolean(request.input_image_url?.trim() || request.input_image_data?.trim());
+  const hasStartImage = hasGivenImage || Boolean(request.input_image_job_id);
+  if (hasGivenImage && request.input_image_job_id) {
+    context.addIssue({
+      code: 'custom',
+      message: 'input_image_job_id cannot be combined with input_image_url or input_image_data',
+      path: ['input_image_job_id'],
+    });
+  }
   if (request.end_image_url && !hasStartImage) {
     context.addIssue({
       code: 'custom',

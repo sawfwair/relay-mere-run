@@ -104,6 +104,15 @@ const MANAGED_CAPABILITY_PACKS: &[ManagedCapabilityPack] = &[
         repair_spec: None,
         installable: false,
     },
+    ManagedCapabilityPack {
+        id: crate::film_tools::PLUGIN_NAME,
+        plugin_id: crate::film_tools::PLUGIN_NAME,
+        title: "Film tools",
+        description: "Retakes, sharper boards, layers, sounds and camera moves. Each needs its mere.run model installed.",
+        required_commands: crate::film_tools::COMMANDS,
+        repair_spec: None,
+        installable: false,
+    },
 ];
 
 #[derive(Debug, serde::Serialize)]
@@ -412,7 +421,9 @@ fn capability_pack(
 }
 
 pub async fn capability_packs() -> Vec<CapabilityPack> {
-    let discovered = discover_plugins().await;
+    let (mut discovered, models) =
+        tokio::join!(discover_plugins(), crate::mererun::installed_models());
+    discovered.push(crate::film_tools::capability(&models));
     MANAGED_CAPABILITY_PACKS
         .iter()
         .map(|pack| capability_pack(pack, &discovered))
@@ -827,6 +838,7 @@ fn content_type_for(path: &Path) -> String {
         "exr" => "image/x-exr",
         "mp4" => "video/mp4",
         "mov" => "video/quicktime",
+        "wav" => "audio/wav",
         "json" => "application/json",
         "csv" => "text/csv",
         "md" => "text/markdown",
@@ -1051,6 +1063,11 @@ pub async fn run_tool(
     let run_manifest = if request.plugin == crate::native_video::PLUGIN_NAME {
         tokio::select! {
             manifest = crate::native_video::run(&localized_request, output_dir, tool_id) => manifest?,
+            _ = canceled(&mut cancel) => return Ok(ToolRunOutcome::Canceled),
+        }
+    } else if request.plugin == crate::film_tools::PLUGIN_NAME {
+        tokio::select! {
+            manifest = crate::film_tools::run(&localized_request, output_dir) => manifest?,
             _ = canceled(&mut cancel) => return Ok(ToolRunOutcome::Canceled),
         }
     } else {

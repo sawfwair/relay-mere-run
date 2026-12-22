@@ -336,6 +336,11 @@ export interface JobRequest {
   seed: number | null;
   input_image_url: string | null;
   input_image_data: string | null; // base64 JPEG for img2img
+  // Another job of this account whose finished picture starts this one. The job
+  // waits for it; the relay fills in input_image_url before dispatch.
+  input_image_job_id?: string;
+  // Long unattended work: takes turns with everything else instead of holding the queue.
+  background?: boolean;
   input_strength: number | null;
   // Identity-locking reference images (character refs), passed to the model as
   // --ref-image. Distinct from input_image_* (img2img). URLs the agent fetches.
@@ -1006,6 +1011,8 @@ export interface SubmitJobRequest {
   seed?: number;
   input_image_url?: string;
   input_image_data?: string; // base64 JPEG for img2img
+  input_image_job_id?: string; // start from another job's finished picture
+  background?: boolean; // long unattended work; yields to foreground jobs
   input_strength?: number;
   reference_image_urls?: string[]; // identity-locking refs, passed as --ref-image
   agent_id?: string;
@@ -1046,6 +1053,8 @@ export type SubmitMusicRequest = SubmitJobRequest;
 
 export interface StatusResponse {
   video_request_controls?: 1;
+  /** 1 when jobs accept `input_image_job_id` and `background`. */
+  job_dependencies?: 1;
   placement_constraints?: string[];
   agents: Array<{
     agent_id: string;

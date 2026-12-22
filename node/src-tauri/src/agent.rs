@@ -7,7 +7,7 @@ use anyhow::{anyhow, Result};
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{hash_map::Entry, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -123,17 +123,20 @@ fn assemble_inventory(
     asr_streaming: Option<AsrStreamingCapabilities>,
     text_adapters: Vec<crate::protocol::TextAdapterCapability>,
 ) -> NodeInventory {
+    let models = capability_models.unwrap_or(fallback.capabilities.models);
+    let mut plugins = plugin_capabilities.unwrap_or(fallback.capabilities.plugins);
+    plugins.push(film_capability(&models, runtime.as_ref()));
     let capabilities = AgentCapabilities {
         video_request_controls: Some(1),
         speech_jobs: Some(1),
         hosting: fallback.capabilities.hosting,
-        models: capability_models.unwrap_or(fallback.capabilities.models),
+        models,
         max_resolution: fallback.capabilities.max_resolution,
         controlnet: fallback.capabilities.controlnet,
         lora: !text_adapters.is_empty() || fallback.capabilities.lora,
         text_adapters,
         img2img: fallback.capabilities.img2img,
-        plugins: plugin_capabilities.unwrap_or(fallback.capabilities.plugins),
+        plugins,
         graph_worker,
         asr_streaming,
     };
@@ -143,6 +146,12 @@ fn assemble_inventory(
         runtime: runtime.unwrap_or(fallback.runtime),
         capacity: fallback.capacity,
     }
+}
+
+/// The film tools this node can run, from every model it is known to have.
+fn film_capability(models: &[String], runtime: Option<&AgentRuntimeInfo>) -> PluginCapability {
+    let installed = runtime.map_or(&[][..], |runtime| runtime.installed_models.as_slice());
+    crate::film_tools::capability(&[models, installed].concat())
 }
 
 fn fallback_inventory(configured_models: &[String]) -> NodeInventory {
@@ -1205,7 +1214,18 @@ async fn handle_server_message<R: NodeEvents>(
             upload_url_base,
             request,
         } => {
+            // Known before it waits its turn, so it can be cancelled while it waits.
+            let (cancel_tx, cancel_rx) = watch::channel(false);
+            match active_tools.lock().await.entry(tool_id.clone()) {
+                // Heard twice. The first one is on its way.
+                Entry::Occupied(_) => return Ok(()),
+                Entry::Vacant(place) => place.insert(cancel_tx),
+            };
             let _work_permit = work_gate.acquire("relay", &tool_id).await;
+            if *cancel_rx.borrow() {
+                active_tools.lock().await.remove(&tool_id);
+                return Ok(());
+            }
             crate::resident_video::close().await;
             emit(
                 app,
@@ -1228,8 +1248,6 @@ async fn handle_server_message<R: NodeEvents>(
                 .into(),
             ));
 
-            let (cancel_tx, cancel_rx) = watch::channel(false);
-            active_tools.lock().await.insert(tool_id.clone(), cancel_tx);
             let outcome = run_tool(&request, &tool_id, &upload_url_base, cancel_rx).await;
             active_tools.lock().await.remove(&tool_id);
             let outcome = match outcome {
@@ -2195,6 +2213,53 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_tool_cancelled_while_it_waits_never_starts() {
+        let app = crate::event_sink::NoopEvents;
+        let (out, mut messages) = mpsc::unbounded_channel();
+        let generations = ActiveGenerationJobs::default();
+        let (other, tools) = (ActiveGraphJobs::default(), ActiveToolJobs::default());
+        let gate = DeviceWorkGate::default();
+        let held = gate.acquire("test", "other-work").await;
+        let live = LiveAsrSessions::new(gate.clone(), out.clone());
+        let context = || ServerMessageContext {
+            app: &app,
+            out_tx: &out,
+            active_generations: &generations,
+            active_graphs: &other,
+            active_chats: &other,
+            active_model_plans: &other,
+            active_asrs: &other,
+            active_tools: &tools,
+            configured_models: &[],
+            work_gate: &gate,
+            live_asr: &live,
+        };
+        let request = serde_json::json!({
+            "type": "tool_request", "tool_id": "waiting", "owner_user_id": "owner", "upload_url_base": "http://unused.invalid",
+            "request": { "plugin": "mere-run-film", "command": "retake_moment" }
+        })
+        .to_string();
+        let operation = async {
+            let (tool, ()) = tokio::join!(handle_server_message(context(), &request), async {
+                while !tools.lock().await.contains_key("waiting") {
+                    tokio::task::yield_now().await;
+                }
+                // Heard twice, which must not lose the way to cancel the first.
+                handle_server_message(context(), &request).await.unwrap();
+                let cancel = r#"{"type":"tool_cancel","tool_id":"waiting"}"#;
+                handle_server_message(context(), cancel).await.unwrap();
+                drop(held);
+            });
+            tool.unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(5), operation)
+            .await
+            .expect("it ended");
+        assert!(tools.lock().await.is_empty());
+        assert!(messages.try_recv().is_err(), "it said something");
+    }
+
     #[test]
     fn late_video_cancellation_suppresses_all_delivery_channels_preserving_lease() {
         let mut result = AgentMessage::Result {
@@ -2288,15 +2353,37 @@ mod tests {
             inventory.capabilities.models,
             vec!["video-ltx23-av-mlx".to_string()]
         );
-        assert_eq!(inventory.capabilities.plugins.len(), 1);
+        let names: Vec<_> = inventory
+            .capabilities
+            .plugins
+            .iter()
+            .map(|plugin| plugin.name.as_str())
+            .collect();
+        // The film tools are built in, so they are listed beside what was found.
         assert_eq!(
-            inventory.capabilities.plugins[0].name,
-            "mere-animatic-tools"
+            names,
+            ["mere-animatic-tools", crate::film_tools::PLUGIN_NAME]
         );
         assert!(matches!(
             inventory.runtime.inventory_status,
             Some(ModelInventoryStatus::Failed)
         ));
+    }
+
+    #[test]
+    fn film_tools_follow_the_installed_models() {
+        let runtime = AgentRuntimeInfo {
+            mere_run_version: None,
+            installed_models: vec!["image-ming-design-layer".to_string()],
+            inventory_status: Some(ModelInventoryStatus::Reported),
+            diagnostic: None,
+        };
+        let configured = ["video-ltx25-distilled-bf16".to_string()];
+        assert_eq!(
+            film_capability(&configured, Some(&runtime)).commands,
+            ["retake_moment", "split_layers"]
+        );
+        assert!(film_capability(&[], None).commands.is_empty());
     }
 
     #[tokio::test]

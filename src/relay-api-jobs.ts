@@ -19,6 +19,7 @@ import {
 } from './relay-queue';
 import { buildCancelResponse, finishSubmission } from './relay-api-common';
 import { getFleetSettings } from './relay-fleet';
+import { pictureJobError, takeFinishedPicture } from './relay-job-dependencies';
 
 function inferJobKind(request: SubmitJobRequest): 'image' | 'music' | 'video' | 'speech' {
   if (request.kind) return request.kind;
@@ -44,26 +45,30 @@ function hasExplicitVideoControls(request: SubmitJobRequest): boolean {
   return inferJobKind(request) === 'video' && (request.steps !== undefined || request.preflight_required !== undefined || request.max_oom_retries !== undefined);
 }
 
+/** Why a job cannot be accepted, or null when it can. */
+async function submissionRefusal(ctx: RelayContext, request: SubmitJobRequest, userId: string): Promise<Response | null> {
+  if (!canUseRequiredDevice(ctx, request.required_device_id, userId)) {
+    return Response.json({ error: 'Selected node is not connected to your fleet', code: 'TARGET_NODE_UNAVAILABLE' }, { status: 403 });
+  }
+  if (request.end_image_url && inferJobKind(request) !== 'video') {
+    return Response.json({ error: 'end_image_url is only supported for video jobs' }, { status: 400 });
+  }
+  const pictureError = await pictureJobError(ctx, request.input_image_job_id, userId);
+  return pictureError ? Response.json(pictureError, { status: 409 }) : null;
+}
+
 export async function handleSubmitJob(
   ctx: RelayContext,
   request: SubmitJobRequest & { client_id: string; relay_origin?: string },
   userId: string
 ): Promise<Response> {
-  if (!canUseRequiredDevice(ctx, request.required_device_id, userId)) {
-    return Response.json({ error: 'Selected node is not connected to your fleet', code: 'TARGET_NODE_UNAVAILABLE' }, { status: 403 });
-  }
+  const refusal = await submissionRefusal(ctx, request, userId);
+  if (refusal) return refusal;
   const jobId = `job_${crypto.randomUUID().slice(0, 12)}`;
   const origin = request.relay_origin || 'https://relay.mere.run';
   const uploadUrl = generateUploadUrl(origin, userId, jobId);
   const kind = inferJobKind(request);
-  if (request.end_image_url && kind !== 'video') {
-    return Response.json(
-      { error: 'end_image_url is only supported for video jobs' },
-      { status: 400 }
-    );
-  }
   const fleetSettings = await getFleetSettings(ctx);
-
 
   const jobRequest: JobRequest = {
     video_controls_version: hasExplicitVideoControls(request) ? 1 : undefined,
@@ -78,6 +83,8 @@ export async function handleSubmitJob(
     seed: request.seed ?? null,
     input_image_url: request.input_image_url ?? null,
     input_image_data: request.input_image_data ?? null,
+    input_image_job_id: request.input_image_job_id,
+    background: request.background,
     input_strength: request.input_strength ?? null,
     reference_image_urls: request.reference_image_urls ?? null,
     model: request.model?.trim(),
@@ -137,7 +144,10 @@ export async function handleSubmitJob(
     removeFromMemory: () => {
       ctx.jobs.delete(jobId);
     },
-    assign: () => assignJobToAgent(ctx, job, request.agent_id),
+    assign: async () => {
+      await takeFinishedPicture(ctx, job);
+      return assignJobToAgent(ctx, job, request.agent_id);
+    },
     hasCapableAgent: () => hasCapableAgentForJob(ctx, job),
     getQueuePosition: () => getQueuePosition(ctx, jobId),
     buildAssignedResponse: () => ({

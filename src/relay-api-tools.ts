@@ -137,9 +137,7 @@ export async function handleCancelTool(ctx: RelayContext, toolId: string): Promi
     work: tool,
     workId: tool.tool_id,
     map: ctx.tools,
-    persist: async (currentTool) => {
-      await ctx.storage.put(`tool:${currentTool.tool_id}`, currentTool);
-    },
+    persist: (currentTool) => ctx.saveTool(currentTool),
     cancelMessage: { type: 'tool_cancel', tool_id: toolId },
     cancelLogLabel: `Failed to send tool cancel for ${toolId}:`,
     afterPersist: async () => {

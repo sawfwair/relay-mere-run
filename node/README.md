@@ -58,6 +58,13 @@ The Rust core (`src-tauri/src/`) is the relay device agent:
   `prepare_subject_masks`, and `generate_subject_video` Relay tools. These call
   the installed native Swift/MLX `mere.run` commands directly; no companion
   plugin or Python runtime is involved.
+- `film_tools.rs` — provides the built-in `mere-run-film` tools that work on a
+  film's pictures and takes: `retake_moment`, `sharpen_image`, `split_layers`,
+  `make_sound`, `move_camera`, and `perform_lines`. Each is listed only when the
+  models it needs are installed. `people.rs` orders depth layers by who is
+  nearest, `world_move.rs` moves the camera, and
+  `performance.rs` speaks whole scenes, with `line_finder.rs` finding each line
+  in the recording and `pcm.rs` cutting it.
 - `graph.rs` — verifies and materializes immutable workflow bundles, launches
   the public graph worker, forwards its NDJSON events, uploads run artifacts,
   and cooperatively cancels the worker process. Large graph artifacts are
