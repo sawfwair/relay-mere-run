@@ -254,6 +254,11 @@ letters looks just like a bad performance. We tried rules that take such lines b
 their place too. They also took other people's words, so a line that can be asked
 for again stays the better answer.
 
+Two mistakes are left, and neither is reported. A misheard name at the end of a line
+goes to the next one when that is as short as "Mm." and unclear too. And a line in
+Latin letters whose borrowed name has as many signs as the line has other words is
+taken by its place.
+
 ## Tool Work Survives A Restart
 
 Tool work now has the same open-work index and orphan check as generation jobs,
