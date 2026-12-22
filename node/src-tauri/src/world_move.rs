@@ -184,6 +184,14 @@ struct WorldServer {
     client: reqwest::Client,
 }
 
+/// Whether anyone in a process group is left. One that was stopped and is still
+/// giving its memory back may not be asked, and that is an answer too.
+#[cfg(unix)]
+fn is_there(group: i32) -> bool {
+    let answer = unsafe { libc::killpg(group, 0) };
+    answer == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
 /// Closing the pipe is not enough here: a program started at the same moment can
 /// have been handed its other end by the system, and would keep the server alive.
 impl Drop for WorldServer {
@@ -211,8 +219,7 @@ impl WorldServer {
         #[cfg(unix)]
         if let Some(group) = group {
             let deadline = tokio::time::Instant::now() + END_TIMEOUT;
-            // Signal 0 only asks whether anyone in the group is left.
-            while unsafe { libc::killpg(group, 0) } == 0 && tokio::time::Instant::now() < deadline {
+            while is_there(group) && tokio::time::Instant::now() < deadline {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         }
@@ -422,6 +429,23 @@ mod tests {
             base[key] = value.clone();
         }
         serde_json::from_value(base).expect("inputs")
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_group_is_there_until_the_last_of_it_is_gone() {
+        let mut child = Command::new("/bin/sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .expect("sleep");
+        let group = i32::try_from(child.id().expect("running")).expect("number");
+        assert!(is_there(group));
+        // Stopped and not yet taken down: the system may answer that it cannot be asked.
+        unsafe { libc::killpg(group, libc::SIGKILL) };
+        assert!(is_there(group));
+        let _ = child.wait().await;
+        assert!(!is_there(group));
     }
 
     #[cfg(unix)]

@@ -689,6 +689,7 @@ async function sendJobToAgent(
   agent: ConnectedAgentRecord
 ): Promise<boolean> {
   let request = job.request;
+  if (request.input_image_data && !request.input_image_data.trim()) request = { ...request, input_image_data: null };
   if (request.input_image_data) {
     const imageBytes = Uint8Array.from(atob(request.input_image_data), (char) => char.charCodeAt(0));
     const key = getInputImageKey(job.user_id, job.job_id);

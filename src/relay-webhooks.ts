@@ -593,6 +593,8 @@ export async function handleWebhookAlarm(ctx: RelayContext): Promise<void> {
   }
 
   for (const [key, state] of pending) {
+    // The alarm may be for another webhook. One that waits for its next try has only so many, and keeps them for when they are due.
+    if (state.next_attempt_at !== null && state.next_attempt_at > Date.now()) continue;
     const descriptor = await loadDescriptorForState(ctx, state);
     if (!descriptor) {
       await ctx.storage.delete(key);

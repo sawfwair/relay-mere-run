@@ -155,13 +155,13 @@ describe('a take that starts from a picture still being made', () => {
     }
   });
 
-  it('waits when the picture address it was given is blank', async () => {
+  it('waits when the picture it was given is blank', async () => {
     const userId = newUserId('blank');
     const agent = await connectAgent(userId, FILM_MODELS);
     try {
       const pictureId = await submittedId(await submitJob(agent.relay, userId, PICTURE));
       await waitForWebSocketJson(agent.ws);
-      const takeId = await submittedId(await submitJob(agent.relay, userId, { ...TAKE, input_image_job_id: pictureId, input_image_url: ' ' }));
+      const takeId = await submittedId(await submitJob(agent.relay, userId, { ...TAKE, input_image_job_id: pictureId, input_image_url: ' ', input_image_data: ' ' }));
       const url = relayAssetUrl(userId, `${pictureId}.png`);
       agent.ws.send(JSON.stringify({ type: 'result', job_id: pictureId, success: true, image_url: url, seed: 1, generation_time_ms: 5 }));
       expect(await waitForWebSocketJson<JsonRecord>(agent.ws)).toMatchObject({ job_id: takeId, request: { input_image_url: url } });
@@ -430,6 +430,42 @@ describe('tool work', () => {
       expect(await waitForWebSocketJson<JsonRecord>(agent.ws)).toMatchObject({ type: 'tool_request', tool_id: next });
     } finally {
       closeWebSocket(agent.ws);
+    }
+  });
+
+  it('keeps the tries a webhook has left for when they are due', async () => {
+    const userId = newUserId('tool-tries');
+    const agent = await connectAgent(userId, FILM_TOOL, { deviceId: 'same' });
+    const tries: string[] = [];
+    let away = true;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      tries.push(input instanceof Request ? input.url : String(input));
+      return Promise.resolve(new Response(null, { status: away ? 503 : 200 }));
+    });
+    const toolId = await submittedId(await submitTool(agent.relay, userId, { ...REQUEST, webhook_url: 'https://hooks.example/away' }));
+    await waitForWebSocketJson(agent.ws);
+    const again = await connectAgent(userId, FILM_TOOL, { deviceId: 'same' });
+    try {
+      const key = `webhook:tool:${toolId}`;
+      const seen = await runInDurableObject(again.relay, async (instance, state) => {
+        type Waiting = { attempts: number; next_attempt_at: number };
+        const relay = instance as unknown as ColdRelay;
+        const waiting = (await state.storage.get<Waiting>(key))!;
+        const triesDuring = async (due: number, alarms: number): Promise<number> => {
+          await state.storage.put(key, { ...waiting, attempts: 1, next_attempt_at: due });
+          const before = tries.length;
+          for (let alarm = 0; alarm < alarms; alarm += 1) await relay.alarm();
+          return tries.length - before;
+        };
+        // Alarms that ring for other webhooks do not use up this one's tries.
+        const early = await triesDuring(Date.now() + 60_000, 6);
+        away = false;
+        const due = await triesDuring(Date.now() - 1, 1);
+        return { early, due, left: await state.storage.get(key) ?? null };
+      });
+      expect(seen).toEqual({ early: 0, due: 1, left: null });
+    } finally {
+      closeWebSocket(again.ws);
     }
   });
 

@@ -243,10 +243,14 @@ The whole film is one job. That is what lets a voice stay the same: the first
 clear line each person speaks becomes the reference for the parts after it.
 A part in which a line cannot be found is tried once more with another seed, and
 lines that are still missing are listed rather than guessed at. Speech in the
-right place counts as a line only when some of its words were heard. Two kinds of
-line are taken by their place alone: one or two words, which are often misheard
-whole, and languages written in letters the transcriber does not know. Neither
-is ever used as someone's voice for later parts.
+right place counts as a line only when some of its words were heard. A few kinds
+of line are taken by their place alone: one or two words, which are often
+misheard whole; numbers, which the script and the transcriber may write
+differently; and languages mostly written in letters the transcriber does not
+know. A language in Latin letters that it does not know looks like a bad
+performance. When hardly anything of a conversation of three lines or more is
+heard twice over, it is the language, and the pauses decide. A shorter one is
+reported missing. None of these is ever used as someone's voice for later parts.
 
 ## Tool Work Survives A Restart
 
@@ -254,7 +258,8 @@ Tool work now has the same open-work index and orphan check as generation jobs,
 so a deploy or hibernation no longer strands a queued tool, and a tool whose
 node went away sends its webhook. That webhook goes out with the next alarm: the
 failure is found while a node signs in or the queue is being handed out, and a
-client that answers slowly must not hold either up.
+client that answers slowly must not hold either up. An alarm rings for whichever
+webhook is due, and leaves the others their tries for when they are.
 
 Once a client has been told how a tool ended, a late report changes nothing. A
 tool without a webhook can still finish after its node was given up on, because

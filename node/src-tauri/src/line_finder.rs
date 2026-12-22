@@ -31,6 +31,8 @@ const A_LITTLE: f64 = 0.3;
 /// it is enough that something about this long is said where the line belongs.
 const FEW_WORDS: usize = 2;
 const FEW_WORDS_SECONDS: f64 = 5.0;
+/// From this many lines on, not hearing any of them says something about all.
+const CONVERSATION: usize = 3;
 
 #[derive(Debug)]
 struct Word {
@@ -218,9 +220,11 @@ struct Span {
     /// The places of the first and last of them among everything that was heard.
     first: usize,
     last: usize,
-    /// Whether its own first and last words are among them.
-    opens: bool,
-    closes: bool,
+    /// How many of its words come before the first of them, and after the last.
+    head: usize,
+    tail: usize,
+    /// How many of its words are numbers in figures, which may be heard as words.
+    figures: usize,
     /// Its words are in letters the transcriber does not know.
     foreign: bool,
 }
@@ -232,20 +236,37 @@ impl Span {
 
     /// Whether speech nobody made out can be this line. Something else entirely
     /// was said when hardly a word of it was heard, and it is better said again.
-    fn may_be(&self, seconds: f64) -> bool {
-        if self.words <= FEW_WORDS {
+    /// `number` is whether figures were heard there: a number written out in the
+    /// script may come back as those.
+    fn may_be(&self, seconds: f64, number: bool) -> bool {
+        if self.words - self.figures <= FEW_WORDS {
             return seconds <= FEW_WORDS_SECONDS;
         }
-        self.foreign || self.heard as f64 >= self.words as f64 * A_LITTLE
+        self.foreign || number || self.heard as f64 >= self.words as f64 * A_LITTLE
     }
 }
 
+fn has_figures(word: &str) -> bool {
+    word.chars().any(char::is_numeric)
+}
+
 /// The transcriber knows European languages. It cannot tell others apart, so
-/// there the pauses are all there is to go by.
+/// there the pauses are all there is to go by. Such a line can still have a
+/// number or a borrowed word in it.
 fn is_foreign(words: &[String]) -> bool {
-    words
+    let unknown = words
         .iter()
-        .all(|word| word.chars().any(|letter| letter > '\u{52f}'))
+        .filter(|word| word.chars().any(|letter| letter > '\u{52f}'));
+    unknown.count() * 2 >= words.len()
+}
+
+/// Whether so little of a whole conversation was heard that the transcriber may
+/// not know its language. A line or two can also just have been said wrong.
+pub fn is_unheard(lines: &[String], heard: &[Heard]) -> bool {
+    let spoken: Vec<Vec<String>> = lines.iter().map(|line| words(line)).collect();
+    let spans = spans(&spoken, &timed(heard));
+    let sum = |of: fn(&Span) -> usize| spans.iter().map(of).sum::<usize>() as f64;
+    lines.len() >= CONVERSATION && sum(|span| span.heard) < sum(|span| span.words) * A_LITTLE
 }
 
 /// Which lines had enough of their own words heard to be sure of them.
@@ -265,13 +286,15 @@ fn spans(lines: &[Vec<String>], heard: &[Word]) -> Vec<Span> {
             let place = &found[at..at + line.len()];
             at += line.len();
             let own: Vec<usize> = place.iter().flatten().copied().collect();
+            let missing = |word: &&Option<usize>| word.is_none();
             Span {
                 words: line.len(),
                 heard: own.len(),
                 first: own.first().copied().unwrap_or(0),
                 last: own.last().copied().unwrap_or(0),
-                opens: place.first().is_some_and(Option::is_some),
-                closes: place.last().is_some_and(Option::is_some),
+                head: place.iter().take_while(missing).count(),
+                tail: place.iter().rev().take_while(missing).count(),
+                figures: line.iter().filter(|word| has_figures(word)).count(),
                 foreign: is_foreign(line),
             }
         })
@@ -283,26 +306,77 @@ fn spans(lines: &[Vec<String>], heard: &[Word]) -> Vec<Span> {
 fn border(line: &Span, next: &Span, heard: &[Word]) -> (f64, f64) {
     let (mut from, mut to) = (line.last, next.first);
     if from + 1 < to {
-        match (line.closes, next.opens) {
-            (false, true) => from = to - 1,
-            (true, false) => to = from + 1,
+        match (line.tail > 0, next.head > 0) {
+            (true, false) => from = to - 1,
+            (false, true) => to = from + 1,
             _ => {}
         }
     }
     (heard[from].at, heard[to].at)
 }
 
+/// How many of the words heard around lines nobody made out belong to the end of
+/// the line before them and to the beginning of the one after. Those lines may
+/// have as many as the script gives them, unless they were hardly said at all.
+fn strays(
+    before: Option<&Span>,
+    unclear: &[Span],
+    after: Option<&Span>,
+    heard: usize,
+) -> (usize, usize) {
+    let from = before.map_or(0, |line| line.last + 1);
+    let said = after.map_or(heard, |line| line.first).saturating_sub(from);
+    let written: usize = unclear.iter().map(|line| line.words).sum();
+    let unsaid =
+        unclear.iter().all(|line| line.heard == 0) && (said as f64) < written as f64 * A_LITTLE;
+    let spare = if unsaid {
+        said
+    } else {
+        said.saturating_sub(written)
+    };
+    let ending = before.map_or(0, |line| line.tail.min(spare));
+    let opening = after.map_or(0, |line| line.head.min(spare - ending));
+    (ending, opening)
+}
+
 /// Cuts one recording into its lines. A line nobody could make out is taken
 /// from the speech left between its neighbours when that is plainly it.
 pub fn find(sound: &Sound, lines: &[String], heard: &[Heard]) -> Vec<Found> {
+    cut(sound, lines, heard, false)
+}
+
+/// The same for a language the transcriber does not know, where the pauses are
+/// all there is to go by.
+pub fn find_by_pauses(sound: &Sound, lines: &[String], heard: &[Heard]) -> Vec<Found> {
+    cut(sound, lines, heard, true)
+}
+
+fn cut(sound: &Sound, lines: &[String], heard: &[Heard], unknown: bool) -> Vec<Found> {
     let quiet = Quiet::of(sound);
     let spoken: Vec<Vec<String>> = lines.iter().map(|line| words(line)).collect();
     let heard = timed(heard);
-    let spans = spans(&spoken, &heard);
+    let mut spans = spans(&spoken, &heard);
+    spans.iter_mut().for_each(|span| span.foreign |= unknown);
     let mut found: Vec<Found> = vec![None; lines.len()];
     let seconds = |(start, end): (usize, usize)| (end - start) as f64 / f64::from(sound.rate);
     let taken = |line: usize, from: usize, to: usize| {
-        trimmed(&quiet, sound, from, to).filter(|place| spans[line].may_be(seconds(*place)))
+        let number = heard
+            .iter()
+            .any(|word| has_figures(&word.text) && (from..to).contains(&sound.at(word.at)));
+        trimmed(&quiet, sound, from, to).filter(|place| spans[line].may_be(seconds(*place), number))
+    };
+    // The lines nobody made out from `line` on, and the clear ones around them.
+    let around = |line: usize| {
+        let unclear = spans[line..]
+            .iter()
+            .take_while(|span| !span.is_clear())
+            .count();
+        let before = line.checked_sub(1).map(|index| &spans[index]);
+        let after = spans.get(line + unclear);
+        let (ending, opening) = strays(before, &spans[line..line + unclear], after, heard.len());
+        let ends = before.map_or(0, |span| sound.at(heard[span.last + ending].at));
+        let opens = after.map(|span| sound.at(heard[span.first - opening].at));
+        (unclear, ends, opens)
     };
     let (mut line, mut from) = (0, 0);
     while line < lines.len() {
@@ -314,10 +388,8 @@ pub fn find(sound: &Sound, lines: &[String], heard: &[Heard]) -> Vec<Found> {
                 }
                 // The next line is unclear, so this one ends at its first pause.
                 Some(_) => {
-                    let next = spans[line + 1..].iter().find(|span| span.is_clear());
-                    let limit =
-                        next.map_or(sound.samples.len(), |next| sound.at(heard[next.first].at));
-                    first_pause(&quiet, sound, sound.at(heard[spans[line].last].at), limit)
+                    let (_, ends, opens) = around(line + 1);
+                    first_pause(&quiet, sound, ends, opens.unwrap_or(sound.samples.len()))
                 }
                 None => sound.samples.len(),
             };
@@ -326,14 +398,10 @@ pub fn find(sound: &Sound, lines: &[String], heard: &[Heard]) -> Vec<Found> {
             line += 1;
             continue;
         }
-        let unclear = spans[line..]
-            .iter()
-            .take_while(|span| !span.is_clear())
-            .count();
-        let to = match spans.get(line + unclear) {
-            Some(next) => last_pause(&quiet, sound, from, sound.at(heard[next.first].at)),
-            None => sound.samples.len(),
-        };
+        let (unclear, _, opens) = around(line);
+        let to = opens.map_or(sound.samples.len(), |opens| {
+            last_pause(&quiet, sound, from, opens)
+        });
         let parts = quiet.speech(from, to, sound.at(PAUSE_SECONDS * 2.0));
         if unclear == 1 && !parts.is_empty() {
             found[line] = taken(line, from, to);
@@ -549,7 +617,25 @@ mod tests {
             [false]
         );
         // Letters the transcriber does not know: the pauses are what there is.
-        near(whole("\u{706f}\u{53f0}\u{306e}\u{5149}", &[]), 0.0, 2.0);
+        for line in [
+            "灯台の光",
+            "7時に来てください",
+            "OK、行こうか",
+            "我们3点见面吧",
+        ] {
+            near(whole(line, &[]), 0.0, 2.0);
+        }
+        // A number can be written one way and heard another.
+        near(
+            whole("Nineteen forty-five.", &[heard("1945.", 0.0, 2.0)]),
+            0.0,
+            2.0,
+        );
+        near(
+            whole("7:30 p.m.", &[heard("Seven thirty PM.", 0.0, 2.0)]),
+            0.0,
+            2.0,
+        );
         let long = recording(&[(true, 900)]);
         assert!(find(&long, &lines(&["Siobhan!"]), &[])[0].is_none());
     }
@@ -594,6 +680,104 @@ mod tests {
         );
         near(found[0], 0.0, 1.0);
         near(found[1], 1.3, 3.2);
+    }
+
+    #[test]
+    fn a_name_heard_wrong_is_not_given_to_a_murmur_beside_it() {
+        let sound = recording(&[
+            (true, 100),
+            (false, 30),
+            (true, 40),
+            (false, 30),
+            (true, 40),
+            (false, 30),
+            (true, 100),
+        ]);
+        let all = [
+            heard("Did you hear that?", 0.0, 1.0),
+            heard("Shavon.", 1.3, 1.7),
+            heard("Hm.", 2.0, 2.4),
+            heard("There it is again.", 2.7, 3.7),
+        ];
+        let first = ["Did you hear that, Siobhan?", "Mm.", "There it is again."];
+        let found = find(&sound, &lines(&first), &all);
+        near(found[0], 0.0, 1.7);
+        near(found[1], 2.0, 2.4);
+        near(found[2], 2.7, 3.7);
+        // And when the name opens the line after it.
+        let all = [
+            heard("Did you hear that?", 0.0, 1.0),
+            heard("Hm.", 1.3, 1.7),
+            heard("Shavon.", 2.0, 2.4),
+            heard("There it is again.", 2.7, 3.7),
+        ];
+        let last = ["Did you hear that?", "Mm.", "Siobhan! There it is again."];
+        let found = find(&sound, &lines(&last), &all);
+        near(found[0], 0.0, 1.0);
+        near(found[1], 1.3, 1.7);
+        near(found[2], 2.0, 3.7);
+    }
+
+    #[test]
+    fn a_line_never_said_does_not_take_a_name_with_it() {
+        let sound = recording(&[
+            (true, 100),
+            (false, 30),
+            (true, 40),
+            (false, 30),
+            (true, 100),
+        ]);
+        let found = find(
+            &sound,
+            &lines(&[
+                "Did you hear that, Siobhan?",
+                "I should have told you years ago.",
+                "There it is again.",
+            ]),
+            &[
+                heard("Did you hear that?", 0.0, 1.0),
+                heard("Shavon.", 1.3, 1.7),
+                heard("There it is again.", 2.0, 3.0),
+            ],
+        );
+        near(found[0], 0.0, 1.7);
+        assert!(found[1].is_none());
+        near(found[2], 2.0, 3.0);
+    }
+
+    #[test]
+    fn a_language_nobody_knows_is_cut_at_its_pauses_when_that_is_asked_for() {
+        let sound = recording(&[
+            (true, 100),
+            (false, 30),
+            (true, 100),
+            (false, 30),
+            (true, 100),
+        ]);
+        let said = [heard("Bosh evden goal mission.", 0.0, 3.6)];
+        let script = lines(&[
+            "Yarın sabah erkenden gelecek misin?",
+            "Belki de hiç gelmem artık.",
+            "Kapıyı yine de açık bırakırım.",
+        ]);
+        assert!(is_unheard(&script, &said));
+        assert!(find(&sound, &script, &said).iter().all(Option::is_none));
+        let found = find_by_pauses(&sound, &script, &said);
+        near(found[0], 0.0, 1.0);
+        near(found[1], 1.3, 2.3);
+        near(found[2], 2.6, 3.6);
+        // A line or two may just have been said wrong, and so may one of many.
+        assert!(!is_unheard(&script[..2], &said));
+        let one_lost = [
+            heard("Who left the lamp burning?", 0.0, 1.0),
+            heard("All night it burned.", 1.3, 2.3),
+        ];
+        let known = lines(&[
+            "Who left the lamp burning?",
+            "All night it burned.",
+            "Somebody had to keep it.",
+        ]);
+        assert!(!is_unheard(&known, &one_lost));
     }
 
     #[test]

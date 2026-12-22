@@ -52,6 +52,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** Rings the alarm as if the time every webhook waits for had come. */
+async function runAlarmWhenDue(relay: DurableObjectStub): Promise<boolean> {
+  await runInDurableObject(relay, async (_instance, state) => {
+    const waiting = await state.storage.list<{ next_attempt_at: number | null }>({ prefix: 'webhook:' });
+    for (const [key, webhook] of waiting) await state.storage.put(key, { ...webhook, next_attempt_at: Date.now() - 1 });
+  });
+  return runDurableObjectAlarm(relay);
+}
+
 describe('relay regressions', () => {
   it('serves the macOS Sparkle feed and its immutable enclosure', async () => {
     const prefix = 'releases/mere-run-node/macos/updates/';
@@ -1253,8 +1262,8 @@ describe('relay regressions', () => {
         expect(callCount).toBe(1);
       });
 
-      expect(await runDurableObjectAlarm(relay)).toBe(true);
-      expect(await runDurableObjectAlarm(relay)).toBe(true);
+      expect(await runAlarmWhenDue(relay)).toBe(true);
+      expect(await runAlarmWhenDue(relay)).toBe(true);
       expect(callCount).toBe(3);
 
       const storedJob = await runInDurableObject(relay, async (_instance, state) =>
@@ -1306,7 +1315,7 @@ describe('relay regressions', () => {
       });
 
       for (let i = 0; i < 10; i += 1) {
-        const ran = await runDurableObjectAlarm(relay);
+        const ran = await runAlarmWhenDue(relay);
         if (!ran) {
           break;
         }

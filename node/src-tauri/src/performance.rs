@@ -11,7 +11,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::film_tools::{command_output, Asked};
-use crate::line_finder::{find, plainly_heard, Found, Heard};
+use crate::line_finder::{find, find_by_pauses, is_unheard, plainly_heard, Found, Heard};
 use crate::mererun::parse_timestamped_transcript;
 use crate::pcm::Sound;
 
@@ -348,6 +348,7 @@ impl Stage<'_> {
             .map(|(_, words)| (reference_path.as_path(), words.as_str()));
         let lines: Vec<String> = part.lines.iter().map(|line| line.text.clone()).collect();
         let mut best: Option<Spoken> = None;
+        let mut unheard = false;
         for attempt in 0..TRIES {
             let raw = self
                 .directory
@@ -359,7 +360,14 @@ impl Stage<'_> {
                 .context("mere.run finished without the recording it was asked for")?;
             let sound = Sound::from_wav(&bytes)?;
             let said = listen(self.binary, &raw).await?;
-            let found = find(&sound, &lines, &said);
+            // A whole conversation that is not heard twice over was not said wrong twice. The
+            // transcriber does not know the language, and then the pauses have to do.
+            let before = std::mem::replace(&mut unheard, is_unheard(&lines, &said));
+            let found = if before && unheard {
+                find_by_pauses(&sound, &lines, &said)
+            } else {
+                find(&sound, &lines, &said)
+            };
             let count = |all: &[Found]| all.iter().flatten().count();
             let whole = count(&found) == lines.len();
             if best
@@ -651,6 +659,57 @@ mod tests {
         ] {
             assert!(check(&inputs(json!({ "scenes": scenes }))).is_err());
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_language_nobody_knows_is_cut_at_its_pauses_the_second_time() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!("perform-unknown-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("directory");
+        let mut samples = Vec::new();
+        for (level, count) in [
+            (9000i16, 8000),
+            (0, 2400),
+            (9000, 8000),
+            (0, 2400),
+            (9000, 8000),
+        ] {
+            samples.extend((0..count).map(|index| if index % 2 == 0 { level } else { -level }));
+        }
+        let said = Sound {
+            rate: 8000,
+            samples,
+        };
+        std::fs::write(root.join("made.wav"), said.to_wav()).expect("sound");
+        let binary = root.join("mere.run");
+        let script = format!(
+            "#!/bin/sh\nif [ \"$2\" = transcribe ]; then\n  echo listened >> '{0}/listened.txt'\n  echo '[00:00.000 --> 00:03.600] Bosh evden goal mission.'\n  exit 0\nfi\nwhile [ $# -gt 0 ]; do if [ \"$1\" = --output ]; then cp '{0}/made.wav' \"$2\"; fi; shift; done\n",
+            root.display()
+        );
+        std::fs::write(&binary, script).expect("stand-in");
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        let scene = json!({ "lines": [
+            { "speaker": "mara", "text": "Yarın sabah erkenden gelecek misin?" },
+            { "speaker": "arthur", "text": "Belki de hiç gelmem artık." },
+            { "speaker": "mara", "text": "Kapıyı yine de açık bırakırım." },
+        ] });
+        let made = run(
+            &inputs(json!({ "scenes": [scene], "seed": 5 })),
+            &root,
+            &binary,
+        )
+        .await
+        .expect("performed");
+        let listened = std::fs::read_to_string(root.join("listened.txt")).expect("listened");
+        let _ = std::fs::remove_dir_all(&root);
+        // It is performed once more before the transcriber is given up on.
+        assert_eq!(listened.lines().count(), 2);
+        assert_eq!(made.details["missing"], json!([]));
+        assert_eq!(
+            made.details["parts"][0]["lines"].as_array().map(Vec::len),
+            Some(3)
+        );
     }
 
     #[cfg(unix)]
