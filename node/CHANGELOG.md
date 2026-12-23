@@ -1,5 +1,18 @@
 # mere.run Node changelog
 
+## 0.2.25 - 2026-12-22
+
+- Add film tools for Animatic: redo a moment of a take, sharpen a picture, split
+  it into layers, move a camera through it, make a sound, and perform a scene's
+  lines. The node offers each one only when the models it needs are installed.
+- Start a video from a picture that another job is still making.
+- Run speech jobs with the model the job names, and make music without singing.
+- Accept LTX 2.5 distilled jobs that ask for a number of steps. They were refused
+  before.
+- Say which warnings stopped a video job instead of only that it was stopped.
+- Update `cookie`, `serde_json`, and `url` to address RUSTSEC-2026-0592,
+  RUSTSEC-2026-0594, RUSTSEC-2026-0649, and RUSTSEC-2026-0650.
+
 ## 0.2.24 - 2026-11-21
 
 - The macOS desktop app checks for signed updates with Sparkle and installs

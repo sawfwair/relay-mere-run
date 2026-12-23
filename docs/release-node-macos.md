@@ -14,8 +14,8 @@ node is idle. **Help > Check for Updates…** runs a manual check.
 
 ## Release credentials
 
-Use an Apple silicon Mac with a Developer ID Application identity, a saved
-notarytool profile, and Wrangler access to the release bucket. Keep a dedicated
+Use an Apple silicon Mac with a Developer ID Application identity, an App Store
+Connect API key, and Wrangler access to the release bucket. Keep a dedicated
 Node Ed25519 key separate from Studio's. To provision it once, use the pinned
 Sparkle distribution's `bin/generate_keys --account com.mere.run.node` and export
 it with `bin/generate_keys --account com.mere.run.node -x <private-key-file>`.
@@ -24,7 +24,9 @@ Pass the same key to every release so installed copies can verify updates.
 
 ```sh
 NODE_MACOS_SIGNING_IDENTITY='Developer ID Application: Example (TEAMID1234)' \
-NODE_MACOS_NOTARY_PROFILE=mere-run-notary \
+NODE_MACOS_NOTARY_KEY='/secure/location/AuthKey.p8' \
+NODE_MACOS_NOTARY_KEY_ID='<key-id>' \
+NODE_MACOS_NOTARY_ISSUER='<issuer-id>' \
 NODE_MACOS_SPARKLE_ED_KEY_FILE='/secure/location/node-sparkle-ed25519-key' \
 NODE_MACOS_R2_BUCKET='<your-release-bucket>' \
 NODE_MACOS_DOWNLOAD_URL='https://relay.mere.run/downloads/mere-run-node/macos/latest' \
@@ -32,9 +34,10 @@ NODE_RELEASE_CATALOG_URL='https://relay.mere.run/.well-known/mere-run-node/relea
   ./scripts/release-node-macos.sh
 ```
 
-Use `NODE_MACOS_NOTARY_KEY`, `NODE_MACOS_NOTARY_KEY_ID`, and
-`NODE_MACOS_NOTARY_ISSUER` together to authenticate with an App Store Connect API
-key. `NODE_MACOS_DMG_PATH` controls the local output path.
+The maintainer's Mac keeps the API key settings in `~/.config/mere-run/notary.env`,
+which the mere.run release tools read too, as `KEY_PATH`, `KEY_ID`, and
+`ISSUER_ID`. To use a saved notarytool profile instead, set
+`NODE_MACOS_NOTARY_PROFILE`. `NODE_MACOS_DMG_PATH` controls the local output path.
 `NODE_MACOS_SPARKLE_ARCHIVE` can point to a predownloaded copy of the pinned
 Sparkle archive. The script checks its SHA-256 before extracting it.
 
