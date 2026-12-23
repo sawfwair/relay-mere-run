@@ -2106,7 +2106,7 @@ dependencies = [
 
 [[package]]
 name = "mere-run-node"
-version = "0.2.24"
+version = "0.2.25"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
