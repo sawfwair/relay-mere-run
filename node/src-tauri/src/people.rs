@@ -92,7 +92,7 @@ fn head_of_face(face: &Subject, picture: (f64, f64)) -> Option<Head> {
             (across, down, count) = (across + x, down + y, count + 1.0);
         }
     }
-    (count > 0.0 && bottom > top).then(|| Head {
+    (count > 0.0 && bottom > top).then_some(Head {
         x: across / count,
         y: down / count,
         size: (bottom - top) * HEAD_OF_FACE,
