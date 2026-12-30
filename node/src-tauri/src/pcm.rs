@@ -13,6 +13,8 @@ pub struct Sound {
 const RATES: std::ops::RangeInclusive<u32> = 8_000..=192_000;
 /// Quietness is measured over windows this long.
 const WINDOW_SECONDS: f64 = 0.02;
+/// Speech is at least this loud next to the loudest of it.
+const HEARD: f64 = 0.04;
 
 fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?))
@@ -175,6 +177,17 @@ impl Sound {
             })
             .collect();
         (levels, window)
+    }
+
+    /// Where somebody is heard, over windows of so many samples.
+    pub fn heard(&self) -> (Vec<bool>, usize) {
+        let (levels, window) = self.loudness();
+        let loudest = levels.iter().copied().fold(0.0, f64::max);
+        let enough = (HEARD * loudest).max(1.0);
+        (
+            levels.iter().map(|level| *level >= enough).collect(),
+            window,
+        )
     }
 }
 

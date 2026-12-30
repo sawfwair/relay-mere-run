@@ -259,6 +259,76 @@ goes to the next one when that is as short as "Mm." and unclear too. And a line 
 Latin letters whose borrowed name has as many signs as the line has other words is
 taken by its place.
 
+## New Voices Are Made From A Description
+
+DRAMA-3 picks a voice by itself when it has none to follow, and in our first film it
+gave a woman in her thirties and a man of seventy nearly the same one. `cast_lines` is
+`perform_lines` with a description for each new speaker. Qwen's voice design model
+says one line in a voice made from those words, and DRAMA-3 follows that as it does
+any other reference. It is a command of its own, so a client can tell from the
+catalogue whether a node can do it.
+
+A voice to sound like is not always followed: the same line in the same voice came out
+a third to a half higher in three tries of seven. So `pitch.rs` measures how high every
+line is said, and one that is more than 1.3 times away from its speaker's voice is not
+taken as theirs. The scene is then performed again, three times at most, and the try
+with the most lines in the right voice is kept.
+
+## Someone In A Group Talks In A Take Of Their Own
+
+LTX follows a recording with one face, and only when that face is large. In a group it
+moves the wrong lips or none. `film_talk` therefore gives each speaker a close-up of
+their own, films it with only their lines, and cuts to it while they speak. In between
+the shot shows everyone, silent. Speakers are matched to heads by comparing pictures
+with their descriptions.
+
+A take that starts from a still face keeps it nearly still. We filmed one line seven
+ways: with the picture as the first frame the mouth hardly moved, and asked for more it
+grimaced. With no picture the lips were right and the woman was somebody else. Given the
+picture halfway through, at half strength, the model kept her face and she talked. That
+is what a talking take gets. It also gets a negative prompt, because a model that is told
+what is said likes to write it across the picture.
+
+The close-up is drawn, from a piece of the shot's picture and the whole of it. A piece
+alone is small and soft, and looks like it. The speaker looks towards the side where the
+others stand. A stranger got into two of our drawings, so each one is checked for exactly
+one person and drawn again if need be, and the piece is used when that fails too.
+
+Before this, talking heads were filmed from a piece of the picture and put back into the
+silent take. It could be made to fit, and the film was still bad: small stiff faces, and
+no reason for the camera to be where it was. Cutting to whoever speaks is what an editor
+would do, and it is far less code.
+
+Each speaker is filmed only while they speak, with a moment before and after. In a take
+as long as the shot, the model kept their lips moving while others talked. Someone who
+speaks all along needs no silent take at all.
+
+`lips.rs` checks that a mouth changes shape, with the movement of the head taken out. It
+looks at each stretch of a little over a second in which the speaker is heard, because
+one take talked for half of a line and then stood with its mouth open. A take whose lips
+stop is filmed again with another seed, three times at most, and the one that does best is
+kept. Whoever still stops, or never starts, is listed in `silent`. This says that someone
+talks, and not that the lips fit the words. Nothing we measured could tell a good match
+from a bad one, so that is left to whoever watches.
+
+Faces are found with Apple's Vision framework, which is part of macOS and adds no model
+with a licence of its own. The command is offered on macOS only.
+
+People are found by their face as well as their body. In half of 69 frames of a finished
+film macOS saw a face and no body, nearly always in a close-up, and in some shots of two
+it missed one of them. Going by bodies alone, good drawings were thrown away and a soft
+piece of the picture was filmed instead. Someone seen from behind still counts by their
+body.
+
+## A Model Can Be Known By Two Names
+
+mere.run 1.0 lists some models under longer names, such as
+`speech-asr-parakeet-tdt-0.6b-v3` for `speech-asr-parakeet`. Commands take either, but
+a node that looks for the old name in the list of installed models no longer finds it,
+and stops offering what needs it. The same goes for Relay when it picks a node for
+separating speakers. Both names count, in both places. `cast_lines` and `film_talk` are
+newer than that release, so they only know the new names.
+
 ## Tool Work Survives A Restart
 
 Tool work now has the same open-work index and orphan check as generation jobs,

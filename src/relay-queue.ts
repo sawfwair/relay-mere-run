@@ -151,11 +151,19 @@ function asrBackendModel(backend: AsrBackend): string | null {
   return null;
 }
 
+/** What mere.run 1.0 calls the models it reported under these names before. */
+const RENAMED_MODELS: Record<string, string> = {
+  'speech-asr-parakeet': 'speech-asr-parakeet-tdt-0.6b-v3',
+  'speech-asr-qwen3': 'speech-asr-qwen3-1.7b-8bit',
+  'speech-diarization-sortformer': 'speech-diarization-sortformer-4spk-v2.1',
+};
+
 function agentReportsInstalledModel(info: AgentInfo, model: string): boolean {
-  return agentHasModel(info, model)
+  const names = [model, RENAMED_MODELS[model]].filter((name): name is string => Boolean(name));
+  return names.some((name) => agentHasModel(info, name)
     || (info.runtime?.installed_models ?? []).some((candidate) =>
-      normalizeModelName(candidate) === normalizeModelName(model)
-    );
+      normalizeModelName(candidate) === normalizeModelName(name)
+    ));
 }
 
 function supportsConcreteAsrBackend(

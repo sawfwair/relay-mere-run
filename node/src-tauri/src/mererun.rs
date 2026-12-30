@@ -38,7 +38,8 @@ const ASR_CAPABILITY: &str = "asr";
 const EMBED_CAPABILITY: &str = "embed";
 const TALK_CAPABILITY: &str = "talk-nano";
 const OCR_CAPABILITY: &str = "ocr";
-const LIGHTON_OCR_MODEL: &str = "vision-ocr-lighton";
+/// Under the name mere.run 1.0 gave it, and the one before.
+const LIGHTON_OCR_MODELS: [&str; 2] = ["vision-ocr-lighton-3-1b", "vision-ocr-lighton"];
 const INFINITY_OCR_FLASH_MODEL: &str = "vision-ocr-infinity-flash";
 const INFINITY_OCR_PRO_MODEL: &str = "vision-ocr-infinity-pro-int8";
 const ADVERTISABLE_MODEL_CATEGORIES: &[&str] = &[
@@ -446,6 +447,14 @@ fn parse_asr_streaming_capabilities(stdout: &str) -> Option<AsrStreamingCapabili
     {
         return None;
     }
+    // mere.run 1.0 says more in a name, as in `speech-asr-parakeet-tdt-0.6b-v3`.
+    let installed = |name: &str| {
+        installed_models.iter().any(|model| {
+            model
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+        })
+    };
     Some(AsrStreamingCapabilities {
         protocols: vec![1],
         input_formats: vec!["pcm-s16le/16000/mono".to_string()],
@@ -455,20 +464,8 @@ fn parse_asr_streaming_capabilities(stdout: &str) -> Option<AsrStreamingCapabili
             .into_iter()
             .filter_map(|backend| match backend.as_str() {
                 "auto" => Some(AsrBackend::Auto),
-                "parakeet"
-                    if installed_models
-                        .iter()
-                        .any(|model| model == "speech-asr-parakeet") =>
-                {
-                    Some(AsrBackend::Parakeet)
-                }
-                "qwen"
-                    if installed_models
-                        .iter()
-                        .any(|model| model == "speech-asr-qwen3") =>
-                {
-                    Some(AsrBackend::Qwen)
-                }
+                "parakeet" if installed("speech-asr-parakeet") => Some(AsrBackend::Parakeet),
+                "qwen" if installed("speech-asr-qwen3") => Some(AsrBackend::Qwen),
                 _ => None,
             })
             .collect(),
@@ -1677,8 +1674,9 @@ pub async fn extract_ocr_text(
     let installed = installed_capability_models().await;
     let model = select_ocr_model(&installed).ok_or_else(|| {
         anyhow!(
-            "OCR requires an installed supported model: {LIGHTON_OCR_MODEL}, \
-             {INFINITY_OCR_FLASH_MODEL}, or {INFINITY_OCR_PRO_MODEL}"
+            "OCR requires an installed supported model: {}, \
+             {INFINITY_OCR_FLASH_MODEL}, or {INFINITY_OCR_PRO_MODEL}",
+            LIGHTON_OCR_MODELS[0]
         )
     })?;
     extract_ocr_text_with_binary(req, out_dir, ocr_id, cancel, &binary, &model).await
@@ -1952,8 +1950,9 @@ enum OcrRuntimeModel {
 }
 
 fn select_ocr_model(installed: &[String]) -> Option<OcrRuntimeModel> {
-    if installed.iter().any(|model| model == LIGHTON_OCR_MODEL) {
-        return Some(OcrRuntimeModel::LightOn(LIGHTON_OCR_MODEL.to_string()));
+    let lighton = |name: &&str| installed.iter().any(|model| model == name);
+    if let Some(model) = LIGHTON_OCR_MODELS.into_iter().find(lighton) {
+        return Some(OcrRuntimeModel::LightOn(model.to_string()));
     }
     if installed
         .iter()
@@ -2551,6 +2550,21 @@ mod tests {
         .expect("streaming capability");
         assert_eq!(supported.protocols, vec![1]);
         assert_eq!(supported.backends, vec![AsrBackend::Parakeet]);
+        let renamed = parse_asr_streaming_capabilities(
+            r#"{
+          "installedModels": [
+            { "id": "speech-asr-parakeet-tdt-0.6b-v3", "category": "speech-asr" },
+            { "id": "speech-asr-qwen30", "category": "speech-asr" }
+          ],
+          "capabilities": {
+            "asrStreamingProtocols": [1],
+            "asrStreamingInputFormats": ["pcm-s16le/16000/mono"],
+            "asrStreamingBackends": ["parakeet", "qwen"]
+          }
+        }"#,
+        )
+        .expect("mere.run 1.0");
+        assert_eq!(renamed.backends, vec![AsrBackend::Parakeet]);
         let legacy = parse_asr_streaming_capabilities(
             r#"{
           "installedModels": [],
@@ -3398,14 +3412,13 @@ sfx-woosh-flow                   sfx             installed  5 GB"#,
 
     #[test]
     fn selects_and_builds_supported_ocr_commands() {
-        let installed = vec![
-            INFINITY_OCR_FLASH_MODEL.to_string(),
-            LIGHTON_OCR_MODEL.to_string(),
-        ];
-        assert_eq!(
-            select_ocr_model(&installed),
-            Some(OcrRuntimeModel::LightOn(LIGHTON_OCR_MODEL.to_string()))
-        );
+        for lighton in LIGHTON_OCR_MODELS {
+            let installed = [INFINITY_OCR_FLASH_MODEL, lighton].map(String::from);
+            assert_eq!(
+                select_ocr_model(&installed),
+                Some(OcrRuntimeModel::LightOn(lighton.to_string()))
+            );
+        }
 
         let request = OcrRequest {
             image_url: "https://example.com/page.png".to_string(),
@@ -3416,7 +3429,7 @@ sfx-woosh-flow                   sfx             installed  5 GB"#,
             build_ocr_args(
                 Path::new("/tmp/page.png"),
                 &request,
-                &OcrRuntimeModel::LightOn(LIGHTON_OCR_MODEL.to_string())
+                &OcrRuntimeModel::LightOn(LIGHTON_OCR_MODELS[0].to_string())
             ),
             vec![
                 "vision",
@@ -3425,7 +3438,7 @@ sfx-woosh-flow                   sfx             installed  5 GB"#,
                 "--backend",
                 "lighton",
                 "--model",
-                LIGHTON_OCR_MODEL,
+                LIGHTON_OCR_MODELS[0],
                 "--max-tokens",
                 "2048",
                 "--temperature",

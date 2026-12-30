@@ -60,11 +60,16 @@ The Rust core (`src-tauri/src/`) is the relay device agent:
   plugin or Python runtime is involved.
 - `film_tools.rs` — provides the built-in `mere-run-film` tools that work on a
   film's pictures and takes: `retake_moment`, `sharpen_image`, `split_layers`,
-  `make_sound`, `move_camera`, and `perform_lines`. Each is listed only when the
-  models it needs are installed. `people.rs` orders depth layers by who is
-  nearest, `world_move.rs` moves the camera, and
-  `performance.rs` speaks whole scenes, with `line_finder.rs` finding each line
-  in the recording and `pcm.rs` cutting it.
+  `make_sound`, `move_camera`, `perform_lines`, `cast_lines`, and `film_talk`
+  (macOS only). Each is listed only when the models it needs are installed.
+  `people.rs` orders depth layers by who is nearest, `world_move.rs` moves the
+  camera, and `performance.rs` speaks whole scenes, with `line_finder.rs`
+  finding each line in the recording, `pcm.rs` cutting it, and `casting.rs`
+  making a voice for someone who has none.
+- `film_talk.rs` — films a shot in which people talk among others. `talk_plan.rs`
+  chooses what to draw and film of each speaker, `lips.rs` measures whether they
+  talk, and `cut.rs` cuts to them while they do.
+  `moving_pictures.rs` reads and writes takes and finds faces through macOS.
 - `graph.rs` — verifies and materializes immutable workflow bundles, launches
   the public graph worker, forwards its NDJSON events, uploads run artifacts,
   and cooperatively cancels the worker process. Large graph artifacts are

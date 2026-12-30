@@ -1,8 +1,11 @@
 mod agent;
 mod asr_stream;
+mod casting;
 mod config;
+mod cut;
 mod deviceauth;
 mod event_sink;
+mod film_talk;
 mod film_tools;
 mod graph;
 mod graph_custody;
@@ -11,13 +14,17 @@ mod line_finder;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod linux_startup;
+mod lips;
 mod mererun;
 mod model_plan;
+mod moving_pictures;
 mod mp4_audio;
 mod native_video;
 mod pcm;
 mod people;
 mod performance;
+mod pitch;
+mod pixels;
 mod plugins;
 mod process_activity;
 mod protocol;
@@ -25,6 +32,7 @@ mod resident_video;
 mod runtime_binary;
 #[cfg(target_os = "macos")]
 mod sparkle;
+mod talk_plan;
 mod work_gate;
 mod world_move;
 
