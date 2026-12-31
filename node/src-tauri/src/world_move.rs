@@ -451,13 +451,11 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn the_server_ends_when_it_is_let_go_and_its_own_end_is_noticed() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("world-held-{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("folder");
         let script = |name: &str, body: &str| {
             let path = root.join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("script");
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("mode");
+            crate::stand_in::write(&path, format!("#!/bin/sh\n{body}\n"));
             path
         };
         let pid = root.join("pid");
@@ -593,13 +591,11 @@ HTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).
 
     #[cfg(unix)]
     fn stand_in(name: &str, script: &str) -> (PathBuf, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("world-move-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("workspace");
         let binary = root.join("mere.run");
-        std::fs::write(&binary, script).expect("script");
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        crate::stand_in::write(&binary, script);
         (root, binary)
     }
 

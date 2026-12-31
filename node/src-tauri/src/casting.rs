@@ -109,7 +109,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn only_those_who_speak_and_were_never_heard_get_a_voice() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("casting-{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("directory");
         let said = |rate| Sound {
@@ -122,8 +121,7 @@ mod tests {
             "#!/bin/sh\necho \"$@\" >> '{0}/args.txt'\nwhile [ $# -gt 0 ]; do if [ \"$1\" = --output ]; then cp '{0}/made.wav' \"$2\"; fi; shift; done\n",
             root.display()
         );
-        std::fs::write(&binary, script).expect("stand-in");
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        crate::stand_in::write(&binary, script);
         let heard = Voice {
             sound: said(8000),
             text: "Before.".into(),

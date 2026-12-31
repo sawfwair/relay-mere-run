@@ -702,7 +702,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_line_in_another_voice_is_said_again_and_the_best_is_kept() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("perform-again-{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("directory");
         // The same words, as high as a voice can be told by.
@@ -726,8 +725,7 @@ mod tests {
             "#!/bin/sh\nif [ \"$2\" = transcribe ]; then echo '[00:00.000 --> 00:02.000] Good evening.'; exit 0; fi\nwhile [ $# -gt 0 ]; do if [ \"$1\" = --output ]; then n=${{2##*-}}; cp '{0}'/\"${{n%.wav}}\" \"$2\"; fi; shift; done\n",
             root.display()
         );
-        std::fs::write(&binary, script).expect("stand-in");
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        crate::stand_in::write(&binary, script);
         let ask = inputs(json!({
             "scenes": [{ "lines": [{ "speaker": "arthur", "text": "Good evening." }] }],
             "voices": [{ "speaker": "arthur", "audio": root.join("own"), "text": "Hello." }],
@@ -745,7 +743,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_performance_comes_back_as_one_file_and_the_place_of_each_line() {
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("perform-{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("directory");
         let mut samples = Vec::new();
@@ -762,8 +759,7 @@ mod tests {
             "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{0}/args.txt'\nif [ \"$2\" = transcribe ]; then\n  echo '[00:00.000 --> 00:01.000] Good evening.'\n  echo '[00:01.300 --> 00:02.500] Is it?'\n  exit 0\nfi\nwhile [ $# -gt 0 ]; do if [ \"$1\" = --output ]; then cp '{0}/made.wav' \"$2\"; fi; shift; done\n",
             root.display()
         );
-        std::fs::write(&binary, script).expect("stand-in");
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        crate::stand_in::write(&binary, script);
         let scene = json!({ "lines": [{ "speaker": "mara", "text": "[tired] Good evening." }, { "speaker": "arthur", "text": "Is it?" }] });
         let made = run(
             &inputs(json!({ "scenes": [scene, scene], "seed": 5 })),

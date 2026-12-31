@@ -841,7 +841,6 @@ mod tests {
         use super::*;
         use crate::cut::length;
         use crate::moving_pictures::Film;
-        use std::os::unix::fs::PermissionsExt;
 
         /// A picture of a single pixel.
         const DOT: &[u8] = &[
@@ -918,9 +917,7 @@ esac
                 root.display()
             );
             let binary = file("mere.run");
-            std::fs::write(&binary, script).expect("stand-in");
-            let mode = std::fs::Permissions::from_mode(0o755);
-            std::fs::set_permissions(&binary, mode).expect("mode");
+            crate::stand_in::write(&binary, script);
             let path = |name: &str| file(name).to_string_lossy().into_owned();
             let mut inputs = asked(people);
             (inputs.image, inputs.sound) = (path("given.png"), path("all.wav"));

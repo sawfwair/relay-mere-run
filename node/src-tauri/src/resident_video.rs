@@ -392,7 +392,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn reuses_a_process_then_recovers_exit_and_explicit_close() {
-        use std::os::unix::fs::PermissionsExt;
         let isolated_pool = Arc::new(Pool::default());
 
         let root = std::env::temp_dir().join(format!("resident-video-test-{}", std::process::id()));
@@ -417,11 +416,7 @@ mod tests {
             output.display(),
             output.display(),
         );
-        tokio::fs::write(&binary, script)
-            .await
-            .expect("fake binary");
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755))
-            .expect("executable fake binary");
+        crate::stand_in::write(&binary, script);
         let mapped = request(&draft_request(), MODEL, "film-1", &output, None, None)
             .expect("mapped request");
         assert!(
@@ -469,7 +464,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn dropping_resident_generation_terminates_descendants_and_discards_session() {
-        use std::os::unix::fs::PermissionsExt;
         let root =
             std::env::temp_dir().join(format!("resident-video-cancel-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -478,11 +472,10 @@ mod tests {
         let started = root.join("started");
         let _ = std::fs::remove_file(&output);
         let _ = std::fs::remove_file(&started);
-        std::fs::write(&binary, format!(
+        crate::stand_in::write(&binary, format!(
             "#!/bin/sh\nif [ \"$3\" = \"--help\" ]; then echo --prompt-cache-capacity; exit 0; fi\nread -r line\n(sleep 0.5; echo late > '{}') & echo started > '{}'; wait\n",
             output.display(), started.display(),
-        )).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ));
         let pool = Arc::new(Pool::default());
         let task_pool = pool.clone();
         let task_output = output.clone();

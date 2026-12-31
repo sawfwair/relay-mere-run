@@ -32,6 +32,8 @@ mod resident_video;
 mod runtime_binary;
 #[cfg(target_os = "macos")]
 mod sparkle;
+#[cfg(all(test, unix))]
+mod stand_in;
 mod talk_plan;
 mod work_gate;
 mod world_move;

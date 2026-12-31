@@ -3591,9 +3591,7 @@ sfx-woosh-flow                   sfx             installed  5 GB"#,
     }
 
     fn write_fake_cli(path: &Path, body: &str) {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::write(path, body).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::stand_in::write(path, body);
     }
 
     fn speech_job(extra: serde_json::Value) -> JobRequest {

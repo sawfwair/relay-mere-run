@@ -871,14 +871,12 @@ mod tests {
     /// A stand-in for mere.run that notes its arguments and copies a file out.
     #[cfg(unix)]
     fn stand_in(root: &Path, body: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = root.join("mere.run");
         let script = format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}/args.txt'\nout=''\nprev=''\nfor arg in \"$@\"; do\n  case \"$prev\" in --output|--output-dir) out=\"$arg\";; esac\n  prev=\"$arg\"\ndone\n{body}\n",
             root.display()
         );
-        std::fs::write(&path, script).expect("script");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        crate::stand_in::write(&path, script);
         path
     }
 
