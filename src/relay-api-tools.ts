@@ -155,7 +155,7 @@ export async function handleCancelTool(ctx: RelayContext, toolId: string): Promi
     logMessage: `Tool ${tool.tool_id} cancelled`,
   });
 
-  return buildCancelResponse<{ cancelled: boolean }>(outcome, 'Tool job already completed');
+  return buildCancelResponse(outcome, 'Tool job already completed');
 }
 
 export async function handleToolUpload(

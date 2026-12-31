@@ -214,7 +214,7 @@ export async function handleCancelJob(ctx: RelayContext, jobId: string): Promise
     logMessage: `Job ${job.job_id} cancelled`,
   });
 
-  return buildCancelResponse<{ cancelled: boolean }>(outcome, 'Job already completed');
+  return buildCancelResponse(outcome, 'Job already completed');
 }
 
 export async function handleImageUpload(

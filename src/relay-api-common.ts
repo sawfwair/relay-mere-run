@@ -34,20 +34,20 @@ export async function finishSubmission<TResponse>(
   return Response.json(options.buildQueuedResponse(options.getQueuePosition()));
 }
 
-export function buildCancelResponse<TResponse extends { cancelled: boolean }>(
+export function buildCancelResponse(
   outcome: 'already_cancelled' | 'already_completed' | 'cancelled',
   completedError: string
 ): Response {
   if (outcome === 'already_cancelled') {
-    return Response.json({ cancelled: true } as TResponse);
+    return Response.json({ cancelled: true });
   }
 
   if (outcome === 'already_completed') {
     return Response.json(
-      { error: completedError, cancelled: false } as TResponse & { error: string },
+      { error: completedError, cancelled: false },
       { status: 400 }
     );
   }
 
-  return Response.json({ cancelled: true } as TResponse);
+  return Response.json({ cancelled: true });
 }

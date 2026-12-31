@@ -10,7 +10,6 @@ import type {
   SubmitTalkRequest,
   SubmitTalkResponse,
   TalkStatusResponse,
-  CancelTalkResponse,
 } from './types';
 import { cancelWork } from './relay-lifecycle';
 import {
@@ -123,7 +122,7 @@ export async function handleCancelTalk(ctx: RelayContext, talkId: string): Promi
     logMessage: `Talk ${talk.talk_id} cancelled`,
   });
 
-  return buildCancelResponse<CancelTalkResponse>(outcome, 'Talk request already completed');
+  return buildCancelResponse(outcome, 'Talk request already completed');
 }
 
 export async function handleDeleteTalkAudio(ctx: RelayContext, talkId: string): Promise<Response> {

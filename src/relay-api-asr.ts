@@ -5,7 +5,6 @@ import type {
   SubmitAsrRequest,
   SubmitAsrResponse,
   AsrStatusResponse,
-  CancelAsrResponse,
 } from './types';
 import { cancelWork } from './relay-lifecycle';
 import {
@@ -115,5 +114,5 @@ export async function handleCancelAsr(ctx: RelayContext, asrId: string): Promise
     logMessage: `ASR ${asr.asr_id} cancelled`,
   });
 
-  return buildCancelResponse<CancelAsrResponse>(outcome, 'ASR request already completed');
+  return buildCancelResponse(outcome, 'ASR request already completed');
 }

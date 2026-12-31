@@ -21,6 +21,8 @@ import {
 type JsonRecord = Record<string, unknown>;
 interface ColdRelay { jobs: Map<string, Job>; tools: Map<string, Tool>; hydratedJobs: boolean; alarm(): Promise<void> }
 
+// Local storage refuses a value over 8 MiB. Production, which is key-value backed, refuses one over 128 KiB.
+const OVER_STORAGE_LIMIT = 9_000_000;
 const FILM_MODELS = capabilitiesWithModels(['image-test', 'video-test']);
 const PICTURE = { prompt: 'a picture', model: 'image-test', background: true } as const;
 const TAKE = { prompt: 'a take', model: 'video-test', kind: 'video', background: true } as const;
@@ -374,7 +376,7 @@ describe('tool work', () => {
     try {
       const toolId = await submittedId(await submitTool(agent.relay, userId, { ...REQUEST, webhook_url: 'https://hooks.example/large' }));
       await waitForWebSocketJson(agent.ws);
-      agent.ws.send(JSON.stringify({ type: 'tool_result', tool_id: toolId, artifacts: [], summary: { words: 'x'.repeat(3_000_000) } }));
+      agent.ws.send(JSON.stringify({ type: 'tool_result', tool_id: toolId, artifacts: [], summary: { words: 'x'.repeat(OVER_STORAGE_LIMIT) } }));
       await vi.waitFor(() => {
         expect(outbound).toContainEqual({ url: 'https://hooks.example/large', event: 'tool.failed' });
       }, 5000);
@@ -423,7 +425,7 @@ describe('tool work', () => {
     const userId = newUserId('tool-huge');
     const agent = await connectAgent(userId, FILM_TOOL);
     try {
-      const refused = await submitTool(agent.relay, userId, { ...REQUEST, inputs: { words: 'x'.repeat(3_000_000) } });
+      const refused = await submitTool(agent.relay, userId, { ...REQUEST, inputs: { words: 'x'.repeat(OVER_STORAGE_LIMIT) } });
       expect(refused.status).toBe(413);
       expect(await readJson<JsonRecord>(refused)).toMatchObject({ error: TOOL_REQUEST_TOO_LARGE_ERROR });
       const held = await runInDurableObject(agent.relay, (instance) => (instance as unknown as ColdRelay).tools.size);

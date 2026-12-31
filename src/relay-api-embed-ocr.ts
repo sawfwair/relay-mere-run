@@ -5,13 +5,11 @@ import type {
   SubmitEmbedRequest,
   SubmitEmbedResponse,
   EmbedStatusResponse,
-  CancelEmbedResponse,
   Ocr,
   OcrRequest,
   SubmitOcrRequest,
   SubmitOcrResponse,
   OcrStatusResponse,
-  CancelOcrResponse,
 } from './types';
 import { cancelWork } from './relay-lifecycle';
 import {
@@ -120,7 +118,7 @@ export async function handleCancelEmbed(ctx: RelayContext, embedId: string): Pro
     logMessage: `Embed ${embed.embed_id} cancelled`,
   });
 
-  return buildCancelResponse<CancelEmbedResponse>(outcome, 'Embed request already completed');
+  return buildCancelResponse(outcome, 'Embed request already completed');
 }
 
 export async function handleSubmitOcr(
@@ -215,5 +213,5 @@ export async function handleCancelOcr(ctx: RelayContext, ocrId: string): Promise
     logMessage: `OCR ${ocr.ocr_id} cancelled`,
   });
 
-  return buildCancelResponse<CancelOcrResponse>(outcome, 'OCR request already completed');
+  return buildCancelResponse(outcome, 'OCR request already completed');
 }

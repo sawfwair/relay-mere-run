@@ -131,5 +131,5 @@ export async function handleCancelChat(ctx: RelayContext, chatId: string): Promi
     logMessage: `Chat ${chat.chat_id} cancelled`,
   });
 
-  return buildCancelResponse<{ cancelled: boolean }>(outcome, 'Chat already completed');
+  return buildCancelResponse(outcome, 'Chat already completed');
 }

@@ -1,7 +1,7 @@
 import { env as testEnv, runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { handleClientApi } from '../src/client-api';
-import type { Env, JobStatusResponse, ToolStatusResponse } from '../src/types';
+import type { JobStatusResponse, ToolStatusResponse } from '../src/types';
 import {
   capabilitiesWithPlugin,
   capabilitiesWithModels,
@@ -556,7 +556,7 @@ describe('relay regressions', () => {
             ref_text: 'Hello there.',
           }),
         }),
-        testEnv as unknown as Env,
+        testEnv,
         userId
       );
       expect(submitResponse.status).toBe(200);
@@ -588,7 +588,7 @@ describe('relay regressions', () => {
       await vi.waitFor(async () => {
         const statusResponse = await handleClientApi(
           new Request(`https://relay/api/job/${jobId}`),
-          testEnv as unknown as Env,
+          testEnv,
           userId
         );
         const statusJson = await readJson<JobStatusResponse>(statusResponse);
@@ -631,7 +631,7 @@ describe('relay regressions', () => {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ prompt: `${target.label} capability test` }),
           }),
-          testEnv as unknown as Env,
+          testEnv,
           userId
         );
         expect(submitResponse.status).toBe(200);
@@ -658,7 +658,7 @@ describe('relay regressions', () => {
         await vi.waitFor(async () => {
           const statusResponse = await handleClientApi(
             new Request(`https://relay/api/job/${jobId}`),
-            testEnv as unknown as Env,
+            testEnv,
             userId
           );
           const statusJson = await readJson<JobStatusResponse>(statusResponse);
@@ -1107,7 +1107,7 @@ describe('relay regressions', () => {
       await vi.waitFor(async () => {
         const statusResponse = await handleClientApi(
           new Request(`https://relay/api/tools/jobs/${toolId}`),
-          testEnv as unknown as Env,
+          testEnv,
           userId
         );
         const statusJson = await readJson<ToolStatusResponse>(statusResponse);
@@ -1147,7 +1147,7 @@ describe('relay regressions', () => {
 
       const sseResponse = await handleClientApi(
         new Request(`https://relay/api/job/${jobId}/stream`, { method: 'GET' }),
-        testEnv as unknown as Env,
+        testEnv,
         userId
       );
       expect(sseResponse.status).toBe(200);
