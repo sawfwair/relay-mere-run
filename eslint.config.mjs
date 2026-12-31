@@ -119,7 +119,7 @@ export default tseslint.config([
     },
   },
   {
-    files: ['vitest.config.ts'],
+    files: ['vitest.config.mts'],
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     languageOptions: {
       globals: { ...globals.node },

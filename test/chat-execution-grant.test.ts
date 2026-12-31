@@ -5,7 +5,7 @@ import worker from '../src/index';
 import { clearJwksCache, authenticateAgent } from '../src/auth';
 import { authorizeExecutionRequest, executionGrantFromClaims, restrictExecutionResponse } from '../src/execution-grant';
 import { chatRequestContent, sha256Json, sha256Text } from '../src/execution';
-import type { Env, SubmitChatRequest } from '../src/types';
+import type { SubmitChatRequest } from '../src/types';
 import { capabilitiesWithModels, closeWebSocket, connectAgent, readJson, submitChat, waitForWebSocketJson } from './helpers';
 
 const model = 'example-text-model';
@@ -102,7 +102,7 @@ describe('single-execution background chat authorization', () => {
       : Response.json({ keys: [{ ...jwk, kid: 'chat-grant', alg: 'RS256', use: 'sig' }] })));
     const token = await new SignJWT({ ...claims, sub: userId, client_id: 'you', azp: 'you' }).setIssuer(issuer).setAudience('mere-run-relay')
       .setProtectedHeader({ alg: 'RS256', kid: 'chat-grant' }).sign(privateKey);
-    const workerEnv = { ...env, BROKER_ORIGIN: issuer } as Env;
+    const workerEnv = { ...env, BROKER_ORIGIN: issuer };
     const call = (path: string, method = 'GET', input?: unknown) => worker.fetch(new Request(req(path, method, input), {
       headers: { Authorization: `Bearer ${token}`, 'X-User-Id': 'different-account', 'Content-Type': 'application/json' },
     }), workerEnv);

@@ -1,4 +1,4 @@
-import { env as testEnv } from 'cloudflare:test';
+import { env } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import {
   buildAssetUrl,
@@ -27,9 +27,6 @@ import {
   storeJobOutput,
   storeToolArtifact,
 } from '../src/r2';
-import type { Env } from '../src/types';
-
-const env = testEnv as unknown as Env;
 
 describe('R2 media contracts', () => {
   it('derives stable keys, extensions, sanitized artifact names, and upload URLs', () => {

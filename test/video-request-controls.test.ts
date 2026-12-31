@@ -8,9 +8,9 @@ describe('video request controls', () => {
   });
   it('retains supported controls in the actual dispatched request', async () => {
     const user = crypto.randomUUID();
-    const agent = await connectAgent(user, { ...capabilitiesWithModels(['video-test']), video_request_controls: 1 } as ReturnType<typeof capabilitiesWithModels>);
+    const agent = await connectAgent(user, { ...capabilitiesWithModels(['video-test']), video_request_controls: 1 });
     try {
-      const response = await submitJob(agent.relay, user, { kind: 'video', prompt: 'test', model: 'video-test', steps: 8, preflight_required: true, max_oom_retries: 0 } as Parameters<typeof submitJob>[2]);
+      const response = await submitJob(agent.relay, user, { kind: 'video', prompt: 'test', model: 'video-test', steps: 8, preflight_required: true, max_oom_retries: 0 });
       expect(response.status).toBe(200);
       const status = await readJson<Record<string, unknown>>(await agent.relay.fetch(new Request('https://relay/internal/status')));
       expect(status.video_request_controls).toBe(1);

@@ -1,10 +1,10 @@
-import type { Env } from '../src/types';
-
-declare module 'cloudflare:test' {
-  interface ProvidedEnv extends Env {}
-}
+import type { Env as RelayEnv } from '../src/types';
 
 declare global {
+  namespace Cloudflare {
+    interface Env extends RelayEnv {}
+  }
+
   interface Headers {
     getSetCookie(): string[];
   }

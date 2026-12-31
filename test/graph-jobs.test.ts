@@ -7,7 +7,6 @@ import { graphArtifactKey } from '../src/relay-graph-storage';
 import type { RelayContext } from '../src/relay-context';
 import type {
   AgentCapabilities,
-  Env,
   GraphJob,
   GraphRunArtifact,
   SubmitGraphJobRequest,
@@ -329,7 +328,7 @@ describe('portable graph jobs', () => {
     try {
       const response = await handleClientApi(
         new Request('https://relay/api/graph-jobs/capabilities'),
-        testEnv as unknown as Env,
+        testEnv,
         userId,
       );
       expect(response.status).toBe(200);
@@ -349,14 +348,14 @@ describe('portable graph jobs', () => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(fixture.body),
         }),
-        testEnv as unknown as Env,
+        testEnv,
         userId,
       );
       expect(preflight.status).toBe(200);
       expect(await readJson(preflight)).toMatchObject({ placement: { eligible_nodes: 1 } });
       const jobs = await handleClientApi(
         new Request('https://relay/api/graph-jobs'),
-        testEnv as unknown as Env,
+        testEnv,
         userId,
       );
       expect(await readJson(jobs)).toEqual({ jobs: [] });
@@ -457,7 +456,7 @@ describe('portable graph jobs', () => {
     worker.network_access = false;
     const { relay, ws } = await connectAgent(userId, capabilities, { deviceId: 'small-offline-node' });
     const fixture = await graphFixture(new Uint8Array([1]));
-    const body = fixture.body as unknown as SubmitGraphJobRequest;
+    const body = fixture.body;
     makeAssetless(body);
     body.job.requirements.minimum_system_memory_bytes = 16 * 1024 * 1024 * 1024;
     body.job.requirements.minimum_cpu_cores = 8;
@@ -497,7 +496,7 @@ describe('portable graph jobs', () => {
     const { relay, ws } = await connectAgent(userId, capabilities, { deviceId: 'secretless-node' });
     const asset = new Uint8Array([7, 7, 7]);
     const fixture = await graphFixture(asset);
-    const body = fixture.body as unknown as SubmitGraphJobRequest;
+    const body = fixture.body;
     makeDatasetProviderGraph(body, catalogSHA256);
     body.graph.nodes[0].arguments.api_token = { $secret: 'dataset-token' };
     body.graph.nodes[0].execution = { cache: 'never' };
@@ -528,7 +527,7 @@ describe('portable graph jobs', () => {
     const { relay, ws } = await connectAgent(userId, graphCapabilities(['image-klein-9b']));
     const asset = new Uint8Array([5, 4, 3, 2, 1]);
     const fixture = await graphFixture(asset);
-    const body = structuredClone(fixture.body) as unknown as SubmitGraphJobRequest;
+    const body = structuredClone(fixture.body);
     body.graph = structuredClone(canonicalLoRAGraph) as unknown as SubmitGraphJobRequest['graph'];
     body.inputs = { dataset: 'asset://dataset', prompt: 'a cobalt ceramic fox' };
     body.assets.groups[0].name = 'dataset';
@@ -555,7 +554,7 @@ describe('portable graph jobs', () => {
     const userId = `graph-parallel-fixture-${crypto.randomUUID()}`;
     const { relay, ws } = await connectAgent(userId, graphCapabilities([]));
     const fixture = await graphFixture(new Uint8Array([1]));
-    const body = fixture.body as unknown as SubmitGraphJobRequest;
+    const body = fixture.body;
     makeAssetless(body);
     body.graph = canonicalParallelGraph as SubmitGraphJobRequest['graph'];
     body.inputs = { prompt: 'two cobalt ceramic forms' };
@@ -731,7 +730,7 @@ describe('portable graph jobs', () => {
       const sseResponse = await handleClientApi(new Request(
         `https://relay/api/graph-jobs/${fixture.jobId}/events`,
         { headers: { Accept: 'text/event-stream' } }
-      ), testEnv as unknown as Env, userId);
+      ), testEnv, userId);
       expect(sseResponse.headers.get('Content-Type')).toContain('text/event-stream');
       const sse = await new Response(sseResponse.body).text();
       expect(sse.indexOf('event: connected')).toBeGreaterThanOrEqual(0);
@@ -747,7 +746,7 @@ describe('portable graph jobs', () => {
     const userId = `graph-parts-${crypto.randomUUID()}`;
     const { relay, ws } = await connectAgent(userId, graphCapabilities(['image-klein-9b']));
     const fixture = await graphFixture(new Uint8Array([1]));
-    makeAssetless(fixture.body as unknown as SubmitGraphJobRequest);
+    makeAssetless(fixture.body);
     try {
       await relay.fetch(new Request('https://relay/internal/graph-jobs', {
         method: 'POST',
@@ -862,8 +861,8 @@ describe('portable graph jobs', () => {
     const userId = `graph-int64-${crypto.randomUUID()}`;
     const { relay, ws } = await connectAgent(userId, graphCapabilities(['image-klein-9b']));
     const fixture = await graphFixture(new Uint8Array([1]));
-    makeAssetless(fixture.body as unknown as SubmitGraphJobRequest);
-    const body = fixture.body as unknown as SubmitGraphJobRequest;
+    makeAssetless(fixture.body);
+    const body = fixture.body;
     const exactSeed = '1205675978010373390';
     body.graph.nodes[0].arguments.seed = Number(exactSeed);
     const graphDocument = JSON.stringify(body.graph).replace(
@@ -968,7 +967,7 @@ describe('portable graph jobs', () => {
     };
     const { relay, ws } = await connectAgent(userId, legacyCapabilities);
     const fixture = await graphFixture(new Uint8Array([4, 3, 2, 1]));
-    makeAssetless(fixture.body as unknown as SubmitGraphJobRequest);
+    makeAssetless(fixture.body);
     try {
       await relay.fetch(new Request('https://relay/internal/graph-jobs', {
         method: 'POST',
@@ -1014,7 +1013,7 @@ describe('portable graph jobs', () => {
       deviceName: 'CUDA runner',
     });
     const fixture = await graphFixture(new Uint8Array([9]));
-    makeAssetless(fixture.body as unknown as SubmitGraphJobRequest);
+    makeAssetless(fixture.body);
     try {
       await relay.fetch(new Request('https://relay/internal/graph-jobs', {
         method: 'POST',
@@ -1092,7 +1091,7 @@ describe('portable graph jobs', () => {
     };
     const { relay, ws } = await connectAgent(userId, graphCapabilities([], [provider]));
     const fixture = await graphFixture(new Uint8Array([9, 8, 7]));
-    const body = fixture.body as unknown as SubmitGraphJobRequest;
+    const body = fixture.body;
     makeDatasetProviderGraph(body, catalogSHA256);
     try {
       const create = await relay.fetch(new Request('https://relay/internal/graph-jobs', {
@@ -1133,7 +1132,7 @@ describe('portable graph jobs', () => {
     }]));
     const asset = new Uint8Array([6, 5, 4]);
     const fixture = await graphFixture(asset);
-    const body = fixture.body as unknown as SubmitGraphJobRequest;
+    const body = fixture.body;
     makeDatasetProviderGraph(body, requiredCatalog);
     try {
       await relay.fetch(new Request('https://relay/internal/graph-jobs', {
@@ -1170,7 +1169,7 @@ describe('portable graph jobs', () => {
     const userId = `graph-events-${crypto.randomUUID()}`;
     const { relay, ws } = await connectAgent(userId, graphCapabilities(['image-klein-9b']));
     const fixture = await graphFixture(new Uint8Array([1]));
-    makeAssetless(fixture.body as unknown as SubmitGraphJobRequest);
+    makeAssetless(fixture.body);
     try {
       await relay.fetch(new Request('https://relay/internal/graph-jobs', {
         method: 'POST',
@@ -1230,7 +1229,7 @@ describe('portable graph jobs', () => {
     const userId = `graph-cancel-${crypto.randomUUID()}`;
     const { relay, ws } = await connectAgent(userId, graphCapabilities(['image-klein-9b']));
     const fixture = await graphFixture(new Uint8Array([1]));
-    makeAssetless(fixture.body as unknown as SubmitGraphJobRequest);
+    makeAssetless(fixture.body);
     try {
       await relay.fetch(new Request('https://relay/internal/graph-jobs', {
         method: 'POST',
@@ -1268,7 +1267,7 @@ describe('portable graph jobs', () => {
     const userId = `graph-retry-${crypto.randomUUID()}`;
     const { relay, ws } = await connectAgent(userId, graphCapabilities(['image-klein-9b']));
     const fixture = await graphFixture(new Uint8Array([1]));
-    makeAssetless(fixture.body as unknown as SubmitGraphJobRequest);
+    makeAssetless(fixture.body);
     try {
       await relay.fetch(new Request('https://relay/internal/graph-jobs', {
         method: 'POST',
@@ -1425,7 +1424,7 @@ describe('portable graph jobs', () => {
     const activeRelay = testEnv.MERE_RUN_RELAY.get(testEnv.MERE_RUN_RELAY.idFromName(activeUserId));
     for (let index = 0; index < 20; index += 1) {
       const fixture = await graphFixture(new Uint8Array([index]));
-      makeAssetless(fixture.body as unknown as SubmitGraphJobRequest);
+      makeAssetless(fixture.body);
       const response = await activeRelay.fetch(new Request('https://relay/internal/graph-jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-User-Id': activeUserId },
@@ -1434,7 +1433,7 @@ describe('portable graph jobs', () => {
       expect(response.status).toBe(201);
     }
     const activeOverflow = await graphFixture(new Uint8Array([99]));
-    makeAssetless(activeOverflow.body as unknown as SubmitGraphJobRequest);
+    makeAssetless(activeOverflow.body);
     const activeRejected = await activeRelay.fetch(new Request('https://relay/internal/graph-jobs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-User-Id': activeUserId },
@@ -1473,7 +1472,7 @@ describe('portable graph jobs', () => {
     const outputUserId = `graph-output-quota-${crypto.randomUUID()}`;
     const { relay: outputRelay, ws } = await connectAgent(outputUserId, graphCapabilities(['image-klein-9b']));
     const outputFixture = await graphFixture(new Uint8Array([1]));
-    makeAssetless(outputFixture.body as unknown as SubmitGraphJobRequest);
+    makeAssetless(outputFixture.body);
     try {
       await outputRelay.fetch(new Request('https://relay/internal/graph-jobs', {
         method: 'POST',
@@ -1507,9 +1506,9 @@ describe('portable graph jobs', () => {
     const userId = `graph-maintenance-${crypto.randomUUID()}`;
     const relay = testEnv.MERE_RUN_RELAY.get(testEnv.MERE_RUN_RELAY.idFromName(userId));
     const staleFixture = await graphFixture(new Uint8Array([1]));
-    makeAssetless(staleFixture.body as unknown as SubmitGraphJobRequest);
+    makeAssetless(staleFixture.body);
     const expiredFixture = await graphFixture(new Uint8Array([2]));
-    makeAssetless(expiredFixture.body as unknown as SubmitGraphJobRequest);
+    makeAssetless(expiredFixture.body);
     for (const fixture of [staleFixture, expiredFixture]) {
       const created = await relay.fetch(new Request('https://relay/internal/graph-jobs', {
         method: 'POST',
