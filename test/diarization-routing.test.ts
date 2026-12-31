@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { supportsAsr } from '../src/relay-queue';
+import { resolveAsrBackend, supportsAsr } from '../src/relay-queue';
 import type { AgentInfo, Asr } from '../src/types';
 
 function agent(models: string[]): AgentInfo {
@@ -57,5 +57,15 @@ describe('diarized ASR routing', () => {
     const asr = diarizedAsr();
     expect(supportsAsr(agent(['speech-asr-qwen3']), asr)).toBe(false);
     expect(supportsAsr(agent(['speech-asr-qwen3', 'speech-diarization-sortformer']), asr)).toBe(true);
+  });
+
+  it('knows both models under the names mere.run 1.0 gave them', () => {
+    const asr = diarizedAsr();
+    const renamed = ['asr', 'speech-asr-parakeet-tdt-0.6b-v3', 'speech-diarization-sortformer-4spk-v2.1'];
+    expect(supportsAsr(agent(renamed), asr)).toBe(true);
+    expect(supportsAsr(agent(renamed.slice(0, 2)), asr)).toBe(false);
+    expect(resolveAsrBackend(agent(renamed), 'parakeet')).toBe('parakeet');
+    expect(resolveAsrBackend(agent(renamed), 'auto')).toBe('parakeet');
+    expect(resolveAsrBackend(agent(['speech-asr-qwen3-1.7b-8bit']), 'auto')).toBe('qwen');
   });
 });

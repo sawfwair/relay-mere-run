@@ -12,6 +12,8 @@ use std::path::Path;
 use std::process::Stdio;
 use tokio::process::Command;
 
+use crate::casting;
+use crate::film_talk;
 use crate::mererun::resolve_mere_run_binary;
 use crate::mp4_audio;
 use crate::people;
@@ -28,9 +30,13 @@ const LAYERS_COMMAND: &str = "split_layers";
 const SOUND_COMMAND: &str = "make_sound";
 const CAMERA_COMMAND: &str = "move_camera";
 const PERFORM_COMMAND: &str = "perform_lines";
+/// The same, with a voice made for everyone who has not been heard yet.
+const CAST_COMMAND: &str = "cast_lines";
+/// Films a shot in which people talk among others.
+const TALK_COMMAND: &str = "film_talk";
 
-const RETAKE_MODEL: &str = "video-ltx25-distilled-bf16";
-const FULL_VIDEO_MODEL: &str = "video-ltx25-full-bf16";
+pub(crate) const RETAKE_MODEL: &str = "video-ltx25-distilled-bf16";
+pub(crate) const FULL_VIDEO_MODEL: &str = "video-ltx25-full-bf16";
 const SHARPEN_MODEL: &str = "image-kandinsky-imagesr-2";
 const LAYERS_MODEL: &str = "image-ming-design-layer";
 const WORLD_MODEL: &str = "video-dreamx-world-5b-ar-mlx";
@@ -43,6 +49,8 @@ pub const COMMANDS: &[&str] = &[
     SOUND_COMMAND,
     CAMERA_COMMAND,
     PERFORM_COMMAND,
+    CAST_COMMAND,
+    TALK_COMMAND,
 ];
 
 /// The models each command needs: every id in one of its groups.
@@ -54,7 +62,26 @@ const REQUIREMENTS: &[(&str, &[&[&str]])] = &[
     (CAMERA_COMMAND, &[&[WORLD_MODEL, WORLD_BASE_MODEL]]),
     (
         PERFORM_COMMAND,
-        &[&[performance::SPEECH_MODEL, performance::HEARING_MODEL]],
+        &[
+            &[performance::SPEECH_MODEL, performance::HEARING_MODEL],
+            &[performance::SPEECH_MODEL, performance::HEARING_MODEL_BEFORE],
+        ],
+    ),
+    (
+        CAST_COMMAND,
+        &[&[
+            performance::SPEECH_MODEL,
+            performance::HEARING_MODEL,
+            casting::CASTING_MODEL,
+        ]],
+    ),
+    (
+        TALK_COMMAND,
+        &[&[
+            FULL_VIDEO_MODEL,
+            film_talk::DRAWING_MODEL,
+            film_talk::LOOKING_MODEL,
+        ]],
     ),
 ];
 
@@ -80,6 +107,10 @@ pub fn capability(models: &[String]) -> PluginCapability {
         let Some(group) = installed_group(command, has) else {
             continue;
         };
+        // Cutting takes and watching lips is left to macOS.
+        if *command == TALK_COMMAND && !cfg!(target_os = "macos") {
+            continue;
+        }
         commands.push((*command).to_string());
         capabilities.push((*command).to_string());
         for model in group {
@@ -93,7 +124,7 @@ pub fn capability(models: &[String]) -> PluginCapability {
         version: Some(env!("CARGO_PKG_VERSION").to_string()),
         executable: None,
         description: Some(
-            "Native mere.run film tools: retakes, sharper boards, layers, sounds, camera moves and performed lines"
+            "Native mere.run film tools: retakes, sharper boards, layers, sounds, camera moves, performed lines and people talking together"
                 .to_string(),
         ),
         commands,
@@ -239,18 +270,18 @@ fn only_delivered_files(files: &[&str], delivered: &Path) -> Result<()> {
     Ok(())
 }
 
-fn args<const N: usize>(values: [&str; N]) -> Vec<OsString> {
+pub(crate) fn args<const N: usize>(values: [&str; N]) -> Vec<OsString> {
     values.iter().map(OsString::from).collect()
 }
 
-fn push(args: &mut Vec<OsString>, flag: &str, value: impl Into<OsString>) {
+pub(crate) fn push(args: &mut Vec<OsString>, flag: &str, value: impl Into<OsString>) {
     args.push(flag.into());
     args.push(value.into());
 }
 
 /// A description goes last and after `--`, so one that starts with a dash is
 /// read as words and never as an option.
-fn push_prompt(args: &mut Vec<OsString>, prompt: &str) {
+pub(crate) fn push_prompt(args: &mut Vec<OsString>, prompt: &str) {
     args.push("--".into());
     args.push(prompt.into());
 }
@@ -453,21 +484,29 @@ async fn sharpen(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Res
     )
 }
 
-/// Who is in the picture. Not finding out is no reason to fail: the layer model
-/// then chooses for itself.
-async fn people_in(image: &str, output_dir: &Path, binary: &Path) -> Vec<people::Area> {
+/// The joints and faces of everyone in a picture, as `people` reads them.
+pub(crate) async fn joints_in(image: &Path, output_dir: &Path, binary: &Path) -> Result<String> {
     let found = output_dir.join("people.json");
     let mut command = args(["vision", "pose"]);
     command.push(image.into());
-    command.extend(args(["--no-hands", "--no-face"]));
+    command.extend(args(["--no-hands"]));
     push(&mut command, "--json-output", &found);
-    if let Err(error) = run_mere_run(binary, command, "finding the people").await {
-        eprintln!("film: {error}");
-        return Vec::new();
-    }
-    let landmarks = tokio::fs::read_to_string(&found).await.unwrap_or_default();
+    run_mere_run(binary, command, "finding the people").await?;
+    let joints = tokio::fs::read_to_string(&found).await.unwrap_or_default();
     let _ = tokio::fs::remove_file(&found).await;
-    people::nearest_first(&landmarks).unwrap_or_default()
+    Ok(joints)
+}
+
+/// Who is in the picture. Not finding out is no reason to fail: the layer model
+/// then chooses for itself.
+async fn people_in(image: &str, output_dir: &Path, binary: &Path) -> Vec<people::Area> {
+    match joints_in(Path::new(image), output_dir, binary).await {
+        Ok(joints) => people::nearest_first(&joints).unwrap_or_default(),
+        Err(error) => {
+            eprintln!("film: {error}");
+            Vec::new()
+        }
+    }
 }
 
 async fn layers(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Result<Value> {
@@ -533,7 +572,14 @@ async fn perform(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Res
             artifact(path, &name, "audio", "Performed lines")
         })
         .collect();
-    finished(PERFORM_COMMAND, made.details, items)
+    finished(&request.command, made.details, items)
+}
+
+async fn talk(request: &ToolRequest, output_dir: &Path, binary: &Path) -> Result<Value> {
+    let inputs: film_talk::TalkInputs = typed(request, output_dir)?;
+    let made = film_talk::run(&inputs, output_dir, binary).await?;
+    let video = artifact(&made.video, "talk.mp4", "video", "Take with people talking");
+    finished(TALK_COMMAND, made.details, vec![video])
 }
 
 pub async fn run(request: &ToolRequest, output_dir: &Path) -> Result<Value> {
@@ -547,7 +593,8 @@ async fn run_with_binary(request: &ToolRequest, output_dir: &Path, binary: &Path
         LAYERS_COMMAND => layers(request, output_dir, binary).await,
         SOUND_COMMAND => sound(request, output_dir, binary).await,
         CAMERA_COMMAND => camera(request, output_dir, binary).await,
-        PERFORM_COMMAND => perform(request, output_dir, binary).await,
+        TALK_COMMAND => talk(request, output_dir, binary).await,
+        PERFORM_COMMAND | CAST_COMMAND => perform(request, output_dir, binary).await,
         other => Err(anyhow!("unsupported film command: {other}")),
     }
 }
@@ -591,13 +638,20 @@ mod tests {
             vec![RETAKE_COMMAND, SOUND_COMMAND]
         );
         // A camera move needs both of its models.
+        // mere.run 1.0 gave the transcriber a longer name.
+        for hearing in ["speech-asr-parakeet-tdt-0.6b-v3", "speech-asr-parakeet"] {
+            let speaking = models(&[performance::SPEECH_MODEL, hearing]);
+            assert_eq!(capability(&speaking).commands, [PERFORM_COMMAND]);
+        }
         assert!(capability(&models(&[WORLD_MODEL])).commands.is_empty());
         let everything: Vec<_> = REQUIREMENTS
             .iter()
             .flat_map(|(_, groups)| groups.iter().flat_map(|group| group.iter()))
             .map(|model| (*model).to_string())
             .collect();
-        assert_eq!(capability(&everything).commands, COMMANDS);
+        let mut all = COMMANDS.to_vec();
+        all.retain(|command| *command != TALK_COMMAND || cfg!(target_os = "macos"));
+        assert_eq!(capability(&everything).commands, all);
         assert_eq!(
             capability(&models(&[WORLD_MODEL, WORLD_BASE_MODEL])).commands,
             vec![CAMERA_COMMAND]
@@ -817,14 +871,12 @@ mod tests {
     /// A stand-in for mere.run that notes its arguments and copies a file out.
     #[cfg(unix)]
     fn stand_in(root: &Path, body: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = root.join("mere.run");
         let script = format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}/args.txt'\nout=''\nprev=''\nfor arg in \"$@\"; do\n  case \"$prev\" in --output|--output-dir) out=\"$arg\";; esac\n  prev=\"$arg\"\ndone\n{body}\n",
             root.display()
         );
-        std::fs::write(&path, script).expect("script");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        crate::stand_in::write(&path, script);
         path
     }
 
@@ -966,6 +1018,11 @@ mod tests {
                     json!({ "scenes": scenes, "voices": [["a", path, "b"]] }),
                 ),
                 (PERFORM_COMMAND, json!([scenes, [["a", path, "b"]], 0])),
+                (
+                    TALK_COMMAND,
+                    json!({ "image": sent, "sound": sent, "width": 1024, "height": 576, "seconds": 3, "talking": "a", "heard": "a", "quiet": "a",
+                        "people": [{ "name": "a", "look": "", "says": { "sound": path, "words": "b" } }] }),
+                ),
             ] {
                 let error = run_with_binary(&request(command, asked.clone()), &root, &binary)
                     .await
