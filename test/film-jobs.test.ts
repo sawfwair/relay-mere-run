@@ -359,7 +359,9 @@ describe('tool work', () => {
         return [await state.storage.get<Tool>(`tool:${first}`), await state.storage.get<Tool>(`tool:${second}`)];
       });
       expect([one?.status, two?.status]).toEqual(['cancelled', 'processing']);
-      expect(outbound.map((hook) => hook.event)).toEqual(['tool.cancelled']);
+      // Another test's webhook can still be on its way, so only this test's own count.
+      const own = outbound.filter((hook) => /\/(first|second)$/.test(hook.url));
+      expect(own).toEqual([{ url: 'https://hooks.example/first', event: 'tool.cancelled' }]);
     } finally {
       closeWebSocket(agent.ws);
     }
