@@ -95,6 +95,9 @@ void mere_frames_close(void *handle) {
 @property(nonatomic) AVAssetWriter *writer;
 @property(nonatomic) AVAssetWriterInput *picture, *sound;
 @property(nonatomic) AVAssetWriterInputPixelBufferAdaptor *adaptor;
+/// Where frames come from. The adaptor has a pool too, but the writer swaps that
+/// one for another during the first frames and frees it, even while it is in use.
+@property(nonatomic) CVPixelBufferPoolRef frames;
 @property(nonatomic) AVAssetReader *soundReader;
 @property(nonatomic) AVAssetReaderTrackOutput *soundOutput;
 @property(nonatomic) size_t width, height;
@@ -102,6 +105,9 @@ void mere_frames_close(void *handle) {
 @property(nonatomic) int64_t count;
 @end
 @implementation MereFilm
+- (void)dealloc {
+    CVPixelBufferPoolRelease(_frames);
+}
 @end
 
 /// `sound` is a WAV that plays under the whole of it, or NULL.
@@ -131,11 +137,16 @@ void *mere_film_open(const char *path, size_t width, size_t height, int fps, con
         }];
         film.picture.expectsMediaDataInRealTime = NO;
         film.adaptor = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:film.picture
-            sourcePixelBufferAttributes:@{
-                (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
-                (id)kCVPixelBufferWidthKey : @(width),
-                (id)kCVPixelBufferHeightKey : @(height)
-            }];
+            sourcePixelBufferAttributes:nil];
+        CVPixelBufferPoolRef frames = NULL;
+        CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)@{
+            (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
+            (id)kCVPixelBufferWidthKey : @(width),
+            (id)kCVPixelBufferHeightKey : @(height),
+            (id)kCVPixelBufferIOSurfacePropertiesKey : @{}
+        }, &frames);
+        film.frames = frames;
+        if (!frames) { say(why, room, @"there is no room for its frames"); return NULL; }
         [writer addInput:film.picture];
         if (sound) {
             AVURLAsset *asset = [AVURLAsset URLAssetWithURL:fileURL(sound) options:nil];
@@ -194,7 +205,7 @@ int mere_film_add(void *handle, const uint8_t *frame, double length, char *why, 
         // A picture handed to a film that is not ready for it ends the whole program.
         if (!film.picture.isReadyForMoreMediaData) { say(why, room, film.writer.error.localizedDescription ?: @"the sound broke off"); return 0; }
         CVPixelBufferRef buffer = NULL;
-        if (film.adaptor.pixelBufferPool) CVPixelBufferPoolCreatePixelBuffer(NULL, film.adaptor.pixelBufferPool, &buffer);
+        CVPixelBufferPoolCreatePixelBuffer(NULL, film.frames, &buffer);
         if (!buffer) { say(why, room, film.writer.error.localizedDescription ?: @"there is no room for a frame"); return 0; }
         CVPixelBufferLockBaseAddress(buffer, 0);
         uint8_t *to = CVPixelBufferGetBaseAddress(buffer);
