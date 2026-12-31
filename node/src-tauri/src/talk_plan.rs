@@ -122,6 +122,33 @@ pub fn who_is_who(scores: &[Vec<f64>]) -> Vec<Option<usize>> {
     found.2
 }
 
+/// Lets a close-up last until the next one starts when less than a `glance` lies
+/// between them. Everyone would only flash by. All in seconds.
+pub fn without_flashes(parts: &mut [(f64, f64)], glance: f64) {
+    let starts: Vec<f64> = parts.iter().map(|part| part.0).collect();
+    for (_, end) in parts {
+        let after = starts.iter().filter(|start| **start > *end);
+        let next = after.copied().fold(f64::INFINITY, f64::min);
+        if next - *end < glance {
+            *end = next;
+        }
+    }
+}
+
+/// The frames of a shot in which no close-up is shown, so that everyone is.
+pub fn between(mut close_ups: Vec<(u32, u32)>, frames: u32) -> Vec<(u32, u32)> {
+    close_ups.sort_unstable();
+    let (mut found, mut at) = (Vec::new(), 0);
+    for (from, to) in close_ups.into_iter().chain([(frames, frames)]) {
+        let from = from.min(frames);
+        if from > at {
+            found.push((at, from));
+        }
+        at = at.max(to);
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,5 +257,28 @@ mod tests {
     fn a_portrait_at_the_edge_stays_in_the_picture() {
         let place = portrait(&head(20.0, 30.0, 80.0), (1024.0, 576.0));
         assert_eq!((place.x, place.y, place.width), (0.0, 0.0, 240.0));
+    }
+
+    #[test]
+    fn everyone_is_seen_where_no_close_up_is() {
+        assert_eq!(between(vec![(71, 128), (0, 81)], 145), [(128, 145)]);
+        assert_eq!(
+            between(vec![(40, 81), (100, 141)], 145),
+            [(0, 40), (81, 100), (141, 145)]
+        );
+        // One inside another, and one that runs past the end.
+        assert!(between(vec![(0, 120), (20, 61), (110, 151)], 145).is_empty());
+        assert!(between(vec![(0, 145), (150, 160)], 145).is_empty());
+        assert_eq!(between(vec![], 25), [(0, 25)]);
+    }
+
+    #[test]
+    fn everyone_does_not_flash_by_between_two_lines() {
+        let mut parts = [(4.0, 6.0), (0.0, 3.5), (7.5, 9.0)];
+        without_flashes(&mut parts, 1.0);
+        assert_eq!(parts, [(4.0, 6.0), (0.0, 4.0), (7.5, 9.0)]);
+        let mut talking_at_once = [(0.0, 5.0), (3.0, 4.5)];
+        without_flashes(&mut talking_at_once, 1.0);
+        assert_eq!(talking_at_once, [(0.0, 5.0), (3.0, 4.5)]);
     }
 }

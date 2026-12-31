@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use crate::cut::{cut, CloseUp};
+use crate::cut::{cut, Part};
 use crate::film_tools::{
     args, checked_prompt, command_output, joints_in, push, push_prompt, Asked, FULL_VIDEO_MODEL,
 };
@@ -19,7 +19,9 @@ use crate::lips;
 use crate::moving_pictures::{picture_size, save_piece, Place};
 use crate::pcm::Sound;
 use crate::people::{heads, Head};
-use crate::talk_plan::{close_up, faces_towards, fills_the_picture, portrait, who_is_who};
+use crate::talk_plan::{
+    between, close_up, faces_towards, fills_the_picture, portrait, who_is_who, without_flashes,
+};
 
 /// Tells which of the people in a picture a description is about.
 pub const LOOKING_MODEL: &str = "vision-embed-qwen3-vl-2b";
@@ -50,7 +52,7 @@ const TRIES: u64 = 3;
 const BEFORE: f64 = 0.3;
 const AFTER: f64 = 0.4;
 const PAUSE: f64 = 1.6;
-const GLANCE: f64 = 0.7;
+const GLANCE: f64 = 1.0;
 const SHORTEST: f64 = 1.5;
 
 #[derive(Debug, Deserialize)]
@@ -218,6 +220,8 @@ enum Talks {
 struct Shot<'a> {
     words: &'a str,
     picture: &'a Path,
+    /// The frames in which a take that starts from its picture is back at it.
+    back: &'a [u32],
     size: (u32, u32),
     /// What is heard in it. Without one, the take is silent.
     sound: Option<&'a Path>,
@@ -245,6 +249,11 @@ fn shot_args(shot: &Shot, output: &Path) -> Result<Vec<OsString>> {
         push(&mut command, "--negative-prompt", UNWANTED);
     } else {
         push(&mut command, "--image", shot.picture);
+        for frame in shot.back {
+            let mut held = OsString::from(format!("{frame}:"));
+            held.push(shot.picture);
+            push(&mut command, "--image-conditioning", held);
+        }
     }
     if let Some(sound) = shot.sound {
         push(&mut command, "--audio", sound);
@@ -276,16 +285,28 @@ async fn busy<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'stat
         .context("the work on the take stopped")?
 }
 
-/// Someone's take, and how many frames it has.
+/// Someone who can be filmed alone, and when, in seconds.
+struct Speaker {
+    index: usize,
+    /// Where they are in the picture.
+    place: Place,
+    /// Which way they look.
+    side: Option<&'static str>,
+    sound: Sound,
+    parts: Vec<(f64, f64)>,
+}
+
+/// Someone's take, the frame of the shot it starts in, and how many it has.
 struct Filmed {
-    close: CloseUp,
+    take: PathBuf,
+    from: u32,
     frames: u32,
 }
 
 /// Whoever starts later is shown over whoever still speaks, and of two who start
 /// together the shorter one. The other way around, nobody would ever see them.
 fn layered(mut filmed: Vec<Filmed>) -> Vec<Filmed> {
-    filmed.sort_by_key(|one| (one.close.from, std::cmp::Reverse(one.frames)));
+    filmed.sort_by_key(|one| (one.from, std::cmp::Reverse(one.frames)));
     filmed
 }
 
@@ -458,6 +479,7 @@ impl Set<'_> {
                 &self.inputs.heard
             },
             picture,
+            back: &[],
             size: self.size(),
             sound: Some(&sound),
             talks: alone,
@@ -501,111 +523,141 @@ impl Set<'_> {
         })
     }
 
-    /// Films each speaker alone who can be, while they speak.
-    async fn close_ups(&self, picture: &Path, heads: &[Head]) -> Result<(Vec<Filmed>, Vec<usize>)> {
+    /// Who can be filmed alone, and when. The others are only heard.
+    async fn plan(&self, picture: &Path, heads: &[Head]) -> Result<(Vec<Speaker>, Vec<usize>)> {
         let whose = self.whose(picture, heads).await?;
-        let size = self.size();
-        let whole = (f64::from(size.0), f64::from(size.1));
-        let (mut filmed, mut silent, mut asked) = (Vec::new(), Vec::new(), 0);
+        let (width, height) = (f64::from(self.inputs.width), f64::from(self.inputs.height));
+        let lasts = f64::from(self.frames) / f64::from(FPS);
+        let (mut alone, mut silent, mut asked) = (Vec::new(), Vec::new(), 0);
         for (index, person) in self.inputs.people.iter().enumerate() {
             let Some(says) = &person.says else { continue };
             let found = whose[index]
-                .and_then(|at| Some((at, close_up(heads, at, whole, whole.0 / whole.1)?)));
+                .and_then(|at| Some((at, close_up(heads, at, (width, height), width / height)?)));
             let Some((at, place)) = found else {
                 silent.push(index);
                 continue;
             };
             let sound = read_sound(Path::new(&says.sound)).await?;
-            let parts = spoken(&sound, self.inputs.seconds);
+            let parts = spoken(&sound, lasts);
             if parts.is_empty() || asked + parts.len() > MOST_CLOSE_UPS {
                 silent.push(index);
                 continue;
             }
             asked += parts.len();
-            let name = format!("close-{}", index + 1);
-            let piece = self.directory.join(format!("{name}.png"));
-            // Cut from the picture as it was given, which may hold more than the take.
-            let (shown, larger) = (self.shown, self.shown.width / whole.0);
-            let from = Place {
-                x: shown.x + place.x * larger,
-                y: shown.y + place.y * larger,
-                width: place.width * larger,
-                height: place.height * larger,
-            };
-            let pixels = (size.0 as usize, size.1 as usize);
-            save_piece(Path::new(&self.inputs.image), from, pixels, &piece)?;
-            let side = faces_towards(heads, at);
-            let drawn = self
-                .draw_close_up(picture, piece, &person.look, side, &name)
-                .await?;
-            let mut talks = true;
-            for (part, (start, end)) in parts.into_iter().enumerate() {
-                let from = (start * f64::from(FPS)) as usize;
-                let start = from as f64 / f64::from(FPS);
-                // Someone who speaks all along needs no more than the shot has.
-                let frames = frames_over(end - start).min(self.frames);
-                let (name, line) = (
-                    format!("{name}-{}", part + 1),
-                    self.directory
-                        .join(format!("line-{}-{}.wav", index + 1, part + 1)),
-                );
-                let own = part_of(&sound, start, frames);
-                tokio::fs::write(&line, own.to_wav()).await?;
-                let shot = Shot {
-                    words: &says.words,
-                    picture: &drawn,
-                    size,
-                    sound: Some(&line),
-                    talks: true,
-                    frames,
-                    seed: self.inputs.seed,
-                };
-                let (take, moved) = self.film_talking(shot, &name).await?;
-                if moved != Talks::Never {
-                    let close = CloseUp { take, from };
-                    filmed.push(Filmed { close, frames });
-                }
-                talks &= moved == Talks::Always;
-            }
-            if !talks {
-                silent.push(index);
-            }
+            alone.push(Speaker {
+                index,
+                place,
+                side: faces_towards(heads, at),
+                sound,
+                parts,
+            });
         }
-        Ok((filmed, silent))
+        let mut all: Vec<(f64, f64)> = alone.iter().flat_map(|one| one.parts.clone()).collect();
+        without_flashes(&mut all, GLANCE);
+        let mut all = all.into_iter();
+        for speaker in &mut alone {
+            speaker.parts = all.by_ref().take(speaker.parts.len()).collect();
+        }
+        Ok((alone, silent))
     }
 
-    /// Films everyone in silence and cuts to whoever speaks. One close-up that
-    /// lasts as long as the shot is all of it already.
+    /// Films someone alone each time they speak, and says whether their lips follow all of it.
+    async fn close_ups(&self, picture: &Path, speaker: &Speaker) -> Result<(Vec<Filmed>, bool)> {
+        let person = &self.inputs.people[speaker.index];
+        let words = person.says.as_ref().map_or("", |says| says.words.as_str());
+        let name = format!("close-{}", speaker.index + 1);
+        let piece = self.directory.join(format!("{name}.png"));
+        // Cut from the picture as it was given, which may hold more than the take.
+        let (shown, place) = (self.shown, speaker.place);
+        let larger = shown.width / f64::from(self.inputs.width);
+        let from = Place {
+            x: shown.x + place.x * larger,
+            y: shown.y + place.y * larger,
+            width: place.width * larger,
+            height: place.height * larger,
+        };
+        let pixels = (self.inputs.width as usize, self.inputs.height as usize);
+        save_piece(Path::new(&self.inputs.image), from, pixels, &piece)?;
+        let drawn = self
+            .draw_close_up(picture, piece, &person.look, speaker.side, &name)
+            .await?;
+        let (mut filmed, mut talks) = (Vec::new(), true);
+        for (part, (start, end)) in speaker.parts.iter().enumerate() {
+            let from = (start * f64::from(FPS)) as u32;
+            let start = f64::from(from) / f64::from(FPS);
+            // Someone who speaks all along needs no more than the shot has.
+            let frames = frames_over(end - start).min(self.frames);
+            let (name, line) = (
+                format!("{name}-{}", part + 1),
+                self.directory
+                    .join(format!("line-{}-{}.wav", speaker.index + 1, part + 1)),
+            );
+            let own = part_of(&speaker.sound, start, frames);
+            tokio::fs::write(&line, own.to_wav()).await?;
+            let shot = Shot {
+                words,
+                picture: &drawn,
+                back: &[],
+                size: self.size(),
+                sound: Some(&line),
+                talks: true,
+                frames,
+                seed: self.inputs.seed,
+            };
+            let (take, moved) = self.film_talking(shot, &name).await?;
+            if moved != Talks::Never {
+                filmed.push(Filmed { take, from, frames });
+            }
+            talks &= moved == Talks::Always;
+        }
+        Ok((filmed, talks))
+    }
+
+    /// Films everyone in silence for when nobody has a close-up. The take starts
+    /// when they are first seen, and goes back to the picture each time the shot
+    /// does: left alone for some seconds, the camera wanders off.
+    async fn everyone(&self, picture: &Path, filmed: &[Filmed]) -> Result<Option<Part>> {
+        let covered = filmed.iter().map(|one| (one.from, one.from + one.frames));
+        let seen = between(covered.collect(), self.frames);
+        let (Some((from, _)), Some((_, to))) = (seen.first(), seen.last()) else {
+            return Ok(None);
+        };
+        let back: Vec<u32> = seen[1..].iter().map(|(at, _)| at - from).collect();
+        let lasts = f64::from(to - from) / f64::from(FPS);
+        let shot = Shot {
+            words: &self.inputs.quiet,
+            picture,
+            back: &back,
+            size: self.size(),
+            sound: None,
+            talks: false,
+            frames: frames_over(lasts.max(1.0)),
+            seed: self.inputs.seed,
+        };
+        let take = self
+            .film(&shot, "quiet.mp4", "filming everyone in silence")
+            .await?;
+        let from = *from as usize;
+        Ok(Some(Part { take, from }))
+    }
+
+    /// Cuts to whoever speaks, with everyone in between.
     async fn cut_together(
         &self,
         picture: &Path,
         filmed: Vec<Filmed>,
         silent: &[usize],
     ) -> Result<Talked> {
-        let everyone = match &filmed[..] {
-            [only] if only.close.from == 0 && only.frames >= self.frames => only.close.take.clone(),
-            _ => {
-                let shot = Shot {
-                    words: &self.inputs.quiet,
-                    picture,
-                    size: self.size(),
-                    sound: None,
-                    talks: false,
-                    frames: self.frames,
-                    seed: self.inputs.seed,
-                };
-                self.film(&shot, "quiet.mp4", "filming everyone in silence")
-                    .await?
-            }
-        };
+        let mut parts: Vec<Part> = Vec::from_iter(self.everyone(picture, &filmed).await?);
+        parts.extend(layered(filmed).into_iter().map(|one| Part {
+            take: one.take,
+            from: one.from as usize,
+        }));
         let output = self.directory.join("cut.mp4");
         let (sound, to) = (PathBuf::from(&self.inputs.sound), output.clone());
-        busy(move || {
-            let close_ups: Vec<CloseUp> =
-                layered(filmed).into_iter().map(|one| one.close).collect();
-            cut(&everyone, &close_ups, &sound, &to, FPS)
-        })
-        .await?;
+        let size = (self.inputs.width as usize, self.inputs.height as usize);
+        let count = self.frames as usize;
+        busy(move || cut(&parts, size, count, &sound, &to, FPS)).await?;
         self.done(output, Made::Close, silent).await
     }
 }
@@ -632,7 +684,16 @@ pub async fn run(inputs: &TalkInputs, output_dir: &Path, binary: &Path) -> Resul
     {
         return set.whole(&picture).await;
     }
-    let (filmed, silent) = set.close_ups(&picture, &heads).await?;
+    let (alone, mut silent) = set.plan(&picture, &heads).await?;
+    let mut filmed = Vec::new();
+    for speaker in &alone {
+        let (takes, talks) = set.close_ups(&picture, speaker).await?;
+        filmed.extend(takes);
+        if !talks {
+            silent.push(speaker.index);
+        }
+    }
+    silent.sort_unstable();
     if filmed.is_empty() {
         return set.whole(&picture).await;
     }
@@ -747,15 +808,13 @@ mod tests {
     #[test]
     fn whoever_starts_later_is_shown_over_whoever_still_speaks() {
         // Mara speaks twice with a short pause, and Arthur in the pause.
-        let one = |name: &str, from: usize, frames: u32| Filmed {
-            close: CloseUp {
-                take: name.into(),
-                from,
-            },
+        let one = |name: &str, from: u32, frames: u32| Filmed {
+            take: name.into(),
+            from,
             frames,
         };
         let order = |filmed: Vec<Filmed>| {
-            let names = layered(filmed).into_iter().map(|one| one.close.take);
+            let names = layered(filmed).into_iter().map(|one| one.take);
             names.collect::<Vec<_>>()
         };
         let named = |names: [&str; 2]| names.map(PathBuf::from).to_vec();
@@ -785,10 +844,11 @@ mod tests {
 
     #[test]
     fn someone_who_talks_is_not_held_to_a_still_face() {
-        let line = |sound, talks| {
+        let line = |sound, talks, back: &[u32]| {
             let shot = Shot {
                 words: "--quiet",
                 picture: Path::new("/in.png"),
+                back,
                 size: (1024, 576),
                 sound,
                 talks,
@@ -800,8 +860,14 @@ mod tests {
             words.join(" ")
         };
         let sound = Some(Path::new("/line.wav"));
-        let (quiet, heard, talking) = (line(None, false), line(sound, false), line(sound, true));
+        let (quiet, heard, talking) = (
+            line(None, false, &[40, 72]),
+            line(sound, false, &[]),
+            line(sound, true, &[]),
+        );
         assert!(quiet.contains("--image /in.png") && !quiet.contains("--audio"));
+        assert!(quiet.contains("--image-conditioning 40:/in.png --image-conditioning 72:/in.png"));
+        assert!(!heard.contains("--image-conditioning"));
         assert!(heard.contains("--image /in.png") && heard.contains("--audio /line.wav"));
         assert!(talking.contains("--image-conditioning 44:/in.png:0.5"));
         assert!(!talking.contains("--image /in.png") && talking.contains("--audio /line.wav"));
@@ -839,8 +905,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     mod on_a_mac {
         use super::*;
-        use crate::cut::length;
-        use crate::moving_pictures::Film;
+        use crate::moving_pictures::{Film, Frames};
 
         /// A picture of a single pixel.
         const DOT: &[u8] = &[
@@ -867,11 +932,13 @@ mod tests {
             let mut late = sound.clone();
             late.samples[..16_800].fill(0);
             std::fs::write(file("late.wav"), late.to_wav()).expect("sound");
-            let size = (256, 160);
+            // As long as the shot, which is the longest that is asked for.
+            let size = (1024, 576);
             let mut film =
-                Film::create(&file("made.mp4"), size, FPS, &file("all.wav"), 0.375).expect("film");
-            for shade in 0..9_u8 {
-                film.add(&[shade * 20; 256 * 160 * 4]).expect("frame");
+                Film::create(&file("made.mp4"), size, FPS, &file("all.wav"), 73.0 / 24.0)
+                    .expect("film");
+            for shade in 0..73_u8 {
+                film.add(&vec![shade * 3; 1024 * 576 * 4]).expect("frame");
             }
             film.finish().expect("made");
             let joint = |name: &str, x: f64, y: f64| json!({ "name": name, "confidence": 1, "x": x, "y": y });
@@ -931,7 +998,9 @@ esac
                 }
             }
             let made = run(&inputs, &root, &binary).await.expect("filmed");
-            assert!(length(&made.video).expect("a take") >= 9);
+            let (mut frames, mut data) = (Frames::open(&made.video).expect("a take"), Vec::new());
+            let count = std::iter::from_fn(|| frames.next(&mut data).expect("frame").then_some(()));
+            assert_eq!(count.count(), 73);
             let asked = std::fs::read_to_string(file("args.txt")).expect("args");
             let _ = std::fs::remove_dir_all(&root);
             (made.details, asked)
@@ -973,16 +1042,26 @@ esac
 
             let mut other = mara();
             other["name"] = json!("Arthur");
-            let (details, asked) = talk("both", json!([mara(), other]), &apart).await;
+            let (details, asked) = talk("both", json!([mara(), &other]), &apart).await;
             assert_eq!(details, close);
             // The first drawing of Arthur has two people in it, and the second is used.
             assert_eq!(asked_for(&asked, "image generate"), 3, "{asked}");
             assert!(asked.contains("close-2-drawn-1.png:0.5"));
-            assert!(asked.contains("-- Nobody speaks"));
-            // Two of them for the whole shot, and one who starts at 2.1 seconds of three.
+            // Mara for the whole shot, and Arthur who starts at 2.1 seconds of three.
             let found =
                 ["--num-frames 73", "--num-frames 41"].map(|words| asked_for(&asked, words));
-            assert_eq!(found, [2, 1], "{asked}");
+            assert_eq!(found, [1, 1], "{asked}");
+            assert!(!asked.contains("-- Nobody speaks"));
+
+            // Until Arthur speaks everyone is seen, and filmed no longer than that.
+            let mut listens = mara();
+            listens.as_object_mut().expect("Mara").remove("says");
+            let (details, asked) = talk("late", json!([listens, other]), &apart).await;
+            assert_eq!(details, close);
+            let quiet = asked.lines().find(|line| line.contains("-- Nobody speaks"));
+            let quiet = quiet.expect("a take of everyone");
+            assert!(quiet.contains("--num-frames 41") && quiet.contains("start.png"));
+            assert_eq!(asked_for(&asked, "video generate"), 2, "{asked}");
         }
     }
 }
