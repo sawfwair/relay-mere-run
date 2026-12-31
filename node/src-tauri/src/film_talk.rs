@@ -54,6 +54,9 @@ const AFTER: f64 = 0.4;
 const PAUSE: f64 = 1.6;
 const GLANCE: f64 = 1.0;
 const SHORTEST: f64 = 1.5;
+/// Seconds of everyone that are filmed and not shown. A take can fade to dark in
+/// its last eight frames.
+const UNSEEN: f64 = 8.0 / FPS as f64;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -631,7 +634,7 @@ impl Set<'_> {
             size: self.size(),
             sound: None,
             talks: false,
-            frames: frames_over(lasts.max(1.0)),
+            frames: frames_over(lasts.max(1.0) + UNSEEN),
             seed: self.inputs.seed,
         };
         let take = self
@@ -1053,14 +1056,14 @@ esac
             assert_eq!(found, [1, 1], "{asked}");
             assert!(!asked.contains("-- Nobody speaks"));
 
-            // Until Arthur speaks everyone is seen, and filmed no longer than that.
+            // Until Arthur speaks everyone is seen, and filmed for a moment longer.
             let mut listens = mara();
             listens.as_object_mut().expect("Mara").remove("says");
             let (details, asked) = talk("late", json!([listens, other]), &apart).await;
             assert_eq!(details, close);
             let quiet = asked.lines().find(|line| line.contains("-- Nobody speaks"));
             let quiet = quiet.expect("a take of everyone");
-            assert!(quiet.contains("--num-frames 41") && quiet.contains("start.png"));
+            assert!(quiet.contains("--num-frames 49") && quiet.contains("start.png"));
             assert_eq!(asked_for(&asked, "video generate"), 2, "{asked}");
         }
     }

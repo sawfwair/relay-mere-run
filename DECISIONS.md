@@ -302,8 +302,9 @@ would do, and it is far less code.
 The take of everyone starts when they are first seen, and is given the picture again each
 time the shot goes back to them. It was once filmed for the whole shot. In a test the
 close-ups covered the first five seconds, and by the time everyone was seen the camera had
-wandered into a lamp and lost them both. A close-up lasts until the next one, or the end,
-when everyone would be seen for less than a second.
+wandered into a lamp and lost them both. One such take faded to dark in its last eight
+frames, so that many more are filmed than shown. A close-up lasts until the next one, or
+the end, when everyone would be seen for less than a second.
 
 Each speaker is filmed only while they speak, with a moment before and after. In a take
 as long as the shot, the model kept their lips moving while others talked. Someone who
