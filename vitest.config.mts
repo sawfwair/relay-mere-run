@@ -14,6 +14,11 @@ export default defineConfig({
   ],
   test: {
     include: ['test/**/*.test.ts'],
+    // A closing agent socket logs "Agent ... disconnected" after its test has ended. Since
+    // Vitest 4, a console message still in flight when a test file shuts down fails the whole
+    // run. Ignore only that; every other unhandled error still fails.
+    onUnhandledError: (error) =>
+      !(error.name === 'EnvironmentTeardownError' && error.message.includes('"onUserConsoleLog" was pending')),
     coverage: {
       provider: 'istanbul',
       reporter: ['text', 'json-summary', 'lcov'],
