@@ -1,4 +1,4 @@
-# Test-only config for vitest-pool-workers. Secrets are visibly synthetic plain
+# Test-only config for @cloudflare/vitest-plugin. Secrets are visibly synthetic plain
 # variables because Miniflare cannot resolve remote secret bindings.
 name = "relay-mere-run"
 main = "src/index.ts"
