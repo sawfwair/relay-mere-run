@@ -1,5 +1,19 @@
 # mere.run Node changelog
 
+## 0.2.26 - 2026-12-30
+
+- Film people who talk. Each speaker gets a close-up of their own, filmed with
+  only their lines, and the shot cuts to it while they speak. This needs macOS
+  and the models it uses. The node films a take again when the lips stop, and
+  says so when they still do.
+- Give someone without a voice one from a description before a scene is
+  performed. Lines that come out much higher or lower than their speaker's
+  voice are performed again.
+- Offer performed lines, live dictation, text reading, and speaker separation
+  again with mere.run 1.0, which lists some models under longer names.
+- Update `zbus` and `zvariant` to address RUSTSEC-2026-0724, RUSTSEC-2026-0740,
+  and RUSTSEC-2026-0741.
+
 ## 0.2.25 - 2026-12-22
 
 - Add film tools for Animatic: redo a moment of a take, sharpen a picture, split
