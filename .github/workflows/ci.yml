@@ -89,11 +89,16 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo audit --file node/src-tauri/Cargo.lock
       - name: Check Rust formatting
-        run: cargo fmt --manifest-path node/src-tauri/Cargo.toml -- --check
+        run: cargo fmt --all --manifest-path node/src-tauri/Cargo.toml -- --check
       - name: Run Clippy with warnings denied
         run: cargo clippy --manifest-path node/src-tauri/Cargo.toml --all-targets --locked -- -D warnings -D clippy::cognitive_complexity
       - name: Run Rust tests
         run: cargo test --manifest-path node/src-tauri/Cargo.toml --locked
+      - name: Test the headless node, which shares the node core
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --manifest-path node/headless/Cargo.toml -- --check
+          cargo test --manifest-path node/headless/Cargo.toml --locked
       - name: Typecheck Swift client
         if: runner.os == 'macOS'
         run: xcrun swiftc -typecheck clients/swift/MereRunRelayClient.swift

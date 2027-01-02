@@ -5,7 +5,7 @@
 !headless/src/
 !headless/src/**
 !src-tauri/
-!src-tauri/src/
-!src-tauri/src/**
+!src-tauri/core/
+!src-tauri/core/**
 !headless/container-entrypoint.sh
 !headless/gpu-preflight.sh

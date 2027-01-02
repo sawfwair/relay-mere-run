@@ -2165,7 +2165,7 @@ done
     #[test]
     fn canonical_lora_graph_fixture_decodes() {
         let graph = serde_json::from_str::<Value>(include_str!(
-            "../../../test/fixtures/graph-v1/lora-sample.workflow.json"
+            "../../../../test/fixtures/graph-v1/lora-sample.workflow.json"
         ))
         .expect("canonical graph fixture should decode");
         assert_eq!(graph["schema_version"], 1);
@@ -2176,7 +2176,7 @@ done
     #[test]
     fn canonical_parallel_graph_fixture_decodes() {
         let graph = serde_json::from_str::<Value>(include_str!(
-            "../../../test/fixtures/graph-v1/parallel-image-video.workflow.json"
+            "../../../../test/fixtures/graph-v1/parallel-image-video.workflow.json"
         ))
         .expect("canonical parallel graph fixture should decode");
         assert_eq!(graph["schema_version"], 1);

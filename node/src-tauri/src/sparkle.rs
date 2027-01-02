@@ -3,7 +3,7 @@ use std::sync::{Mutex, OnceLock};
 use tauri::menu::{Menu, MenuItem, MenuItemKind, HELP_SUBMENU_ID};
 use tauri::Manager;
 
-use crate::work_gate::{DeviceWorkGate, WorkPermit};
+use mere_run_node_core::work_gate::{DeviceWorkGate, WorkPermit};
 
 const CHECK_FOR_UPDATES_ID: &str = "node_check_for_updates";
 static WORK_GATE: OnceLock<DeviceWorkGate> = OnceLock::new();
