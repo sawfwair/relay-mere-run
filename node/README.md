@@ -87,7 +87,8 @@ The desktop app around it is in `src-tauri/src/`:
 - `lib.rs` — Tauri commands `start_node` / `stop_node` / `node_running` /
   `discover_models`, streaming `node:status` / `node:job` / `node:log` events to
   the UI. Stop drains the current job; sign-out cancels active child processes
-  before clearing the broker session, so a stalled render cannot trap the UI.
+  before clearing the broker session, and waits at most five seconds for them,
+  so a stalled render cannot trap the UI.
   While the Relay supervisor is active, macOS holds a native process activity
   that prevents App Nap without overriding the operator's system sleep policy.
 

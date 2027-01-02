@@ -19,6 +19,13 @@ describe("unified node status", () => {
 			{ running: true, phase: "draining", message: "Finishing active work", accepting: false },
 		)).toBe("draining");
 	});
+
+	it("shows a stopped node as offline after it drains", () => {
+		expect(nodePhase(
+			{ connected: false, running: false, message: "stopped" },
+			{ running: true, phase: "draining", message: "Stopping after current work", accepting: false },
+		)).toBe("offline");
+	});
 });
 
 describe("runtime conflict notice", () => {

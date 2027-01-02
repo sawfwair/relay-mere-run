@@ -71,6 +71,17 @@ impl DeviceWorkGate {
         self.state.borrow().accepting
     }
 
+    /// Wait for the current work to end. Use this after `begin_drain`, when
+    /// `acquire` would wait for the gate to accept work again.
+    pub async fn wait_until_drained(&self) {
+        let permit = self
+            .semaphore
+            .acquire()
+            .await
+            .expect("device work gate never closes");
+        drop(permit);
+    }
+
     pub async fn acquire(&self, source: &str, work_id: &str) -> WorkPermit {
         let mut updates = self.subscribe();
         loop {
@@ -223,6 +234,35 @@ mod tests {
         );
         gate.resume();
         drop(queued.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn waiting_for_a_drain_ends_with_the_active_work() {
+        let limit = std::time::Duration::from_secs(5);
+        let gate = DeviceWorkGate::default();
+        let active = gate.acquire("relay", "active").await;
+        let queued_gate = gate.clone();
+        let queued = tokio::spawn(async move { queued_gate.acquire("relay", "queued").await });
+        tokio::task::yield_now().await;
+        gate.begin_drain();
+
+        let drained = gate.wait_until_drained();
+        tokio::pin!(drained);
+        tokio::time::timeout(std::time::Duration::from_millis(20), &mut drained)
+            .await
+            .expect_err("active work is still running");
+        drop(active);
+        tokio::time::timeout(limit, drained)
+            .await
+            .expect("active work ended");
+
+        assert!(!queued.is_finished(), "queued work must not start");
+        assert!(!gate.is_accepting());
+        assert_eq!(gate.current().work_id, "draining");
+        tokio::time::timeout(limit, gate.wait_until_drained())
+            .await
+            .expect("an idle gate is already drained");
+        queued.abort();
     }
 
     #[test]
