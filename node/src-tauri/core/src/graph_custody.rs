@@ -333,7 +333,7 @@ mod tests {
     #[test]
     fn shared_report_grammar_matches_worker() {
         let cases: Value = serde_json::from_str(include_str!(
-            "../../../test/fixtures/local-custody-reports.json"
+            "../../../../test/fixtures/local-custody-reports.json"
         ))
         .unwrap();
         for case in cases.as_array().unwrap() {

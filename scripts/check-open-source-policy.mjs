@@ -27,6 +27,7 @@ const [
   rootPackageText,
   nodePackageText,
   cargoManifest,
+  coreManifest,
   tauriConfigText,
   gitignore,
   workflow,
@@ -39,6 +40,7 @@ const [
   readFile('package.json', 'utf8'),
   readFile('node/package.json', 'utf8'),
   readFile('node/src-tauri/Cargo.toml', 'utf8'),
+  readFile('node/src-tauri/core/Cargo.toml', 'utf8'),
   readFile('node/src-tauri/tauri.conf.json', 'utf8'),
   readFile('.gitignore', 'utf8'),
   readFile('.github/workflows/ci.yml', 'utf8'),
@@ -64,7 +66,14 @@ for (const requirement of [
   'homepage = "https://mere.run"',
 ]) {
   assert(cargoManifest.includes(requirement), `Cargo metadata is missing: ${requirement}`);
+  assert(coreManifest.includes(requirement), `Node core Cargo metadata is missing: ${requirement}`);
 }
+
+// Relay places work by the version the node core reports, so it must be the node's own.
+const versionIn = (manifest) => /^version = "([^"]+)"$/mu.exec(manifest)?.[1];
+const nodeVersion = JSON.parse(nodePackageText).version;
+assert(versionIn(cargoManifest) === nodeVersion, `node/src-tauri/Cargo.toml must be version ${nodeVersion}`);
+assert(versionIn(coreManifest) === nodeVersion, `node/src-tauri/core/Cargo.toml must be version ${nodeVersion}`);
 
 const tauriConfig = JSON.parse(tauriConfigText);
 const csp = tauriConfig.app?.security?.csp;

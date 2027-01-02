@@ -2108,6 +2108,25 @@ dependencies = [
 name = "mere-run-node"
 version = "0.2.27"
 dependencies = [
+ "cc",
+ "chrono",
+ "hostname",
+ "mere-run-node-core",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-autostart",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "tokio",
+]
+
+[[package]]
+name = "mere-run-node-core"
+version = "0.2.27"
+dependencies = [
  "anyhow",
  "base64 0.22.1",
  "cc",
@@ -2122,11 +2141,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "tauri",
- "tauri-build",
- "tauri-plugin-autostart",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
  "tokio",
  "tokio-tungstenite",
  "tokio-util",

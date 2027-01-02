@@ -206,7 +206,7 @@ lists the plugin itself. A client can therefore tell "install this model" from
 "update this node", and the relay never sends a node work it would refuse.
 
 `video retake` always writes a sound track. When the take it was given had none,
-the node drops the new one again (`node/src-tauri/src/mp4_audio.rs` turns the
+the node drops the new one again (`node/src-tauri/core/src/mp4_audio.rs` turns the
 sound track's box into free space, which moves no other data). A camera move
 runs `world serve` on loopback for that one move, with a random key passed in
 the environment. The server and a small shell around it are one process group,
@@ -348,3 +348,20 @@ webhook is due, and leaves the others their tries for when they are.
 Once a client has been told how a tool ended, a late report changes nothing. A
 tool without a webhook can still finish after its node was given up on, because
 its client only finds out by asking.
+
+## The Node Is A Library That Apps Run
+
+The device agent is its own crate, `node/src-tauri/core`. It knows nothing about
+windows or where a sign-in is kept: a host gives it somewhere to send events and
+something that returns a Relay pass. The desktop node keeps its saved sign-in
+file. Animatic for Mac gives it passes made from the session its window already
+holds, so one sign-in covers both. The headless node uses the same crate, which
+it had drifted away from, and CI now builds it so that cannot happen quietly.
+
+A host can ask the node to look for models again while it is connected
+(`recheck_models`). Animatic does, because macOS can hide an external drive from
+a new app until the person answers a question, and the first look may miss it. An
+empty later look is ignored, so a slow one never takes models away.
+
+The crate carries the node's own version. Relay uses that number to decide which
+work a device can take, so a host must never report its own version instead.

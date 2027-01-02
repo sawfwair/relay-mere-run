@@ -1,42 +1,9 @@
-mod agent;
-mod asr_stream;
-mod casting;
 mod config;
-mod cut;
-mod deviceauth;
-mod event_sink;
-mod film_talk;
-mod film_tools;
-mod graph;
-mod graph_custody;
-mod hardware;
-mod line_finder;
 #[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod linux_startup;
-mod lips;
-mod mererun;
-mod model_plan;
-mod moving_pictures;
-mod mp4_audio;
-mod native_video;
-mod pcm;
-mod people;
-mod performance;
-mod pitch;
-mod pixels;
-mod plugins;
-mod process_activity;
-mod protocol;
-mod resident_video;
-mod runtime_binary;
 #[cfg(target_os = "macos")]
 mod sparkle;
-#[cfg(all(test, unix))]
-mod stand_in;
-mod talk_plan;
-mod work_gate;
-mod world_move;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -44,11 +11,17 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WindowEvent};
 use tokio::sync::watch;
 
-use agent::NodeConfig;
+use mere_run_node_core::agent::{self, NodeConfig};
+use mere_run_node_core::relay_auth::SavedSignIn;
+use mere_run_node_core::{deviceauth, event_sink, mererun, plugins, runtime_binary, work_gate};
 
-impl<R: Runtime> event_sink::NodeEvents for AppHandle<R> {
+/// Passes the engine's events to the window.
+#[derive(Clone)]
+struct WindowEvents(AppHandle);
+
+impl event_sink::NodeEvents for WindowEvents {
     fn emit_event(&self, event: &str, payload: serde_json::Value) {
-        let _ = self.emit(event, payload);
+        let _ = self.0.emit(event, payload);
     }
 }
 
@@ -277,10 +250,11 @@ async fn start_node(
     config::save_preferences(&app, preferences.clone())?;
     let config = NodeConfig {
         relay_url: preferences.relay_url,
-        auth_path: path,
+        auth: SavedSignIn::shared(path),
         device_name,
         device_id: load_or_create_device_id(&app),
         models,
+        recheck_models: false,
     };
 
     let (tx, rx) = watch::channel(false);
@@ -291,7 +265,7 @@ async fn start_node(
     let work_gate = app.state::<work_gate::DeviceWorkGate>().inner().clone();
     work_gate.resume();
     tauri::async_runtime::spawn(async move {
-        agent::run_agent(app_for_task.clone(), config, work_gate, rx).await;
+        agent::run_agent(WindowEvents(app_for_task.clone()), config, work_gate, rx).await;
         if let Some(st) = app_for_task.try_state::<NodeState>() {
             *st.running.lock().unwrap() = false;
         }

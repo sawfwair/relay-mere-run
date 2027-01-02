@@ -17,7 +17,11 @@ Runs anywhere `mere.run` runs: Apple Silicon, x86 + CUDA, arm64 + CUDA.
 
 ## How it works
 
-The Rust core (`src-tauri/src/`) is the relay device agent:
+The node core (`src-tauri/core/`, the crate `mere-run-node-core`) is the relay
+device agent. The desktop node, the headless node, and Animatic for Mac all run
+it. A host gives it three things: where to send events (`event_sink.rs`), how to
+get a Relay pass (`relay_auth.rs`), and a work gate (`work_gate.rs`). Its version
+is always the node's version, because Relay places work by it.
 
 - `protocol.rs` — wire types mirroring `relay-mere-run/src/types.ts`.
 - `agent.rs` — opens a WebSocket to `wss://relay.mere.run/agent` with
@@ -77,6 +81,9 @@ The Rust core (`src-tauri/src/`) is the relay device agent:
   only once even when it appears as both a final output and node artifact.
   Interrupted uploads resume from relay-verified parts; temporary workspaces
   are removed on every outcome and disk admission preserves a free-space reserve.
+
+The desktop app around it is in `src-tauri/src/`:
+
 - `lib.rs` — Tauri commands `start_node` / `stop_node` / `node_running` /
   `discover_models`, streaming `node:status` / `node:job` / `node:log` events to
   the UI. Stop drains the current job; sign-out cancels active child processes

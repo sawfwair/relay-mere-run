@@ -271,9 +271,15 @@ pub(crate) async fn resolve_mere_run_binary() -> PathBuf {
     crate::runtime_binary::selected_binary().await
 }
 
+/// Ask mere.run something. The program ends with whoever asked, so stopping the
+/// node leaves nothing running.
 pub(crate) async fn mere_run_output(args: &[&str]) -> std::io::Result<Output> {
     let binary = resolve_mere_run_binary().await;
-    Command::new(binary).args(args).output().await
+    Command::new(binary)
+        .args(args)
+        .kill_on_drop(true)
+        .output()
+        .await
 }
 
 async fn cancellable_command_output(

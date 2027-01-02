@@ -1303,19 +1303,19 @@ mod contract_fixture_tests {
     #[test]
     fn matches_cross_runtime_graph_fingerprints() {
         let compatibility: CompatibilityFixture = serde_json::from_str(include_str!(
-            "../../../test/fixtures/graph-v1/graph-compatibility.v1.json"
+            "../../../../test/fixtures/graph-v1/graph-compatibility.v1.json"
         ))
         .expect("compatibility fixture should decode");
         let graph: Value = serde_json::from_str(include_str!(
-            "../../../test/fixtures/graph-v1/parallel-image-video.workflow.json"
+            "../../../../test/fixtures/graph-v1/parallel-image-video.workflow.json"
         ))
         .expect("graph fixture should decode");
         let inputs: Value = serde_json::from_str(include_str!(
-            "../../../test/fixtures/graph-v1/parallel-image-video.inputs.json"
+            "../../../../test/fixtures/graph-v1/parallel-image-video.inputs.json"
         ))
         .expect("inputs fixture should decode");
         let assets: Value = serde_json::from_str(include_str!(
-            "../../../test/fixtures/graph-v1/parallel-image-video.assets.json"
+            "../../../../test/fixtures/graph-v1/parallel-image-video.assets.json"
         ))
         .expect("assets fixture should decode");
         let portable_inputs = serde_json::json!({"inputs": inputs, "assets": assets});

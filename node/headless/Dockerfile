@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc-x86-64-linu
 WORKDIR /build/node
 COPY headless/Cargo.toml headless/Cargo.lock ./headless/
 COPY headless/src ./headless/src
-COPY src-tauri/src ./src-tauri/src
+COPY src-tauri/core ./src-tauri/core
 ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
     CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc
 RUN cargo build --locked --release --target x86_64-unknown-linux-gnu --manifest-path headless/Cargo.toml

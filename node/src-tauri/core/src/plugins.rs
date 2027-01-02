@@ -483,10 +483,13 @@ pub async fn install_capability_pack(pack_id: &str) -> Result<()> {
     if manifest_for(&binary).await.is_some() {
         repair_capability_pack(pack).await?;
     } else {
-        let output =
-            crate::mererun::mere_run_output(&["plugin", "install", pack.plugin_id, "--yes"])
-                .await
-                .map_err(|error| anyhow!("failed to launch mere.run plugin installer: {error}"))?;
+        // Not ended with the node: an install cut short could leave half a plugin.
+        let mere_run = crate::mererun::resolve_mere_run_binary().await;
+        let output = Command::new(mere_run)
+            .args(["plugin", "install", pack.plugin_id, "--yes"])
+            .output()
+            .await
+            .map_err(|error| anyhow!("failed to launch mere.run plugin installer: {error}"))?;
         if !output.status.success() {
             repair_capability_pack(pack).await.map_err(|repair_error| {
                 anyhow!(

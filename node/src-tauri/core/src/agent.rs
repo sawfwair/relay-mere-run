@@ -6,9 +6,7 @@ use crate::event_sink::NodeEvents;
 use anyhow::{anyhow, Result};
 use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
-use serde::Deserialize;
 use std::collections::{hash_map::Entry, HashMap};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, watch, Mutex};
@@ -19,7 +17,7 @@ use tokio_tungstenite::tungstenite::Error as WebSocketError;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::asr_stream::LiveAsrSessions;
-use crate::deviceauth;
+use crate::deviceauth::CONNECTED_REFRESH_CHECK_INTERVAL;
 use crate::graph;
 use crate::hardware;
 use crate::mererun;
@@ -31,6 +29,7 @@ use crate::protocol::{
     JobKind, JobRequest, ModelInventoryStatus, OcrRequest, OcrServerMessage, PluginCapability,
     RuntimeDiagnostic, ServerMessage, TalkRequest, TalkServerMessage, ToolRequest,
 };
+use crate::relay_auth::RelayAuth;
 use crate::work_gate::DeviceWorkGate;
 
 type ActiveGenerationJobs = Arc<Mutex<HashMap<String, watch::Sender<bool>>>>;
@@ -43,6 +42,15 @@ type ActiveOcrJobs = Arc<Mutex<HashMap<String, watch::Sender<bool>>>>;
 type ActiveToolJobs = Arc<Mutex<HashMap<String, watch::Sender<bool>>>>;
 
 const GRAPH_PROBE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Waits before each new look for models. The first ones are short because macOS may
+/// hide an external drive until the person answers its question. The last one repeats.
+const MODEL_RECHECKS: [Duration; 4] = [
+    Duration::from_secs(30),
+    Duration::from_secs(120),
+    Duration::from_secs(600),
+    Duration::from_secs(1800),
+];
 
 async fn send_graph_completion(
     active: &ActiveGraphJobs,
@@ -63,6 +71,12 @@ struct NodeInventory {
     system: AgentSystemInfo,
     runtime: AgentRuntimeInfo,
     capacity: AgentCapacity,
+}
+
+/// The first list always goes to Relay. Later ones go when they differ, but an empty
+/// one does not: a slow or failed look must not take away models that are there.
+fn is_news(told: Option<&[String]>, models: &[String]) -> bool {
+    told.is_none_or(|told| told != models && !models.is_empty())
 }
 
 async fn collect_inventory(configured_models: &[String]) -> NodeInventory {
@@ -204,21 +218,21 @@ fn fallback_inventory(configured_models: &[String]) -> NodeInventory {
     }
 }
 
-/// Configuration supplied by the console UI when starting the node.
-#[derive(Debug, Clone, Deserialize)]
+/// Configuration supplied by the app that hosts the node.
+#[derive(Clone)]
 pub struct NodeConfig {
     /// e.g. `wss://relay.mere.run/agent`
     pub relay_url: String,
-    /// Path to the persisted mere.world device token set.
-    pub auth_path: PathBuf,
+    /// Where the node gets its Relay pass.
+    pub auth: Arc<dyn RelayAuth>,
     pub device_name: String,
     /// Stable unique id for THIS node install (persisted in the config dir). Two
     /// connections sharing a device_id replace each other on the relay, so this
     /// must be unique per running node — not just per hostname.
-    #[serde(default)]
     pub device_id: String,
-    #[serde(default)]
     pub models: Vec<String>,
+    /// Look for models again while connected, and tell Relay about new ones.
+    pub recheck_models: bool,
 }
 
 fn now_ms() -> u64 {
@@ -265,7 +279,7 @@ fn classify_connected_auth_error(message: String) -> ConnectedAuthEvent {
 }
 
 fn spawn_connected_auth_maintenance(
-    auth_path: PathBuf,
+    auth: Arc<dyn RelayAuth>,
     initial_access_token: String,
 ) -> (
     mpsc::UnboundedReceiver<ConnectedAuthEvent>,
@@ -274,7 +288,7 @@ fn spawn_connected_auth_maintenance(
     let (event_tx, event_rx) = mpsc::unbounded_channel();
     let task = tokio::spawn(async move {
         let mut current_access_token = initial_access_token;
-        let mut interval = tokio::time::interval(deviceauth::CONNECTED_REFRESH_CHECK_INTERVAL);
+        let mut interval = tokio::time::interval(CONNECTED_REFRESH_CHECK_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         // `interval` ticks immediately once. The connection already loaded a
         // fresh token, so consume that tick and begin periodic maintenance.
@@ -282,10 +296,10 @@ fn spawn_connected_auth_maintenance(
 
         loop {
             interval.tick().await;
-            match deviceauth::load_fresh(&auth_path).await {
+            match auth.access_token().await {
                 Ok(fresh) => {
-                    if fresh.access_token != current_access_token {
-                        current_access_token = fresh.access_token;
+                    if fresh != current_access_token {
+                        current_access_token = fresh;
                         if event_tx.send(ConnectedAuthEvent::Refreshed).is_err() {
                             break;
                         }
@@ -347,7 +361,7 @@ pub async fn run_agent<R: NodeEvents>(
         if let Err(e) = connection_result {
             let error_message = e.to_string();
             if let Some(message) = auth_required_message(&error_message) {
-                deviceauth::clear(&config.auth_path);
+                config.auth.forget();
                 emit(
                     &app,
                     "node:status",
@@ -408,11 +422,11 @@ async fn connect_and_serve<R: NodeEvents>(
     work_gate: &DeviceWorkGate,
     stop: &mut watch::Receiver<bool>,
 ) -> Result<()> {
-    let token = deviceauth::load_fresh(&config.auth_path).await?;
+    let token = config.auth.access_token().await?;
     let mut request = config.relay_url.as_str().into_client_request()?;
     request.headers_mut().insert(
         "Authorization",
-        HeaderValue::from_str(&format!("Bearer {}", token.access_token))?,
+        HeaderValue::from_str(&format!("Bearer {token}"))?,
     );
 
     let (ws_stream, _resp) = match tokio_tungstenite::connect_async(request).await {
@@ -426,12 +440,11 @@ async fn connect_and_serve<R: NodeEvents>(
     };
     let (mut write, mut read) = ws_stream.split();
 
-    // A relay WebSocket can remain authenticated longer than the broker access
-    // token. Keep the node-owned token file fresh while that connection stays
-    // open so local clients can exchange only the short-lived access token.
-    // The rotating refresh token never leaves this process or auth file.
+    // A relay WebSocket can remain authenticated longer than its access token.
+    // Keep the sign-in fresh while the connection stays open, so an ended
+    // sign-in stops the node instead of surfacing at the next reconnect.
     let (mut auth_events, auth_maintenance) =
-        spawn_connected_auth_maintenance(config.auth_path.clone(), token.access_token);
+        spawn_connected_auth_maintenance(config.auth.clone(), token);
 
     // All outbound frames funnel through this channel so the read loop, the ping
     // ticker, and job handlers can write concurrently.
@@ -523,16 +536,29 @@ async fn connect_and_serve<R: NodeEvents>(
 
     let inventory_tx = out_tx.clone();
     let configured_models = config.models.clone();
+    let recheck_models = config.recheck_models;
     let inventory_probe = tokio::spawn(async move {
-        let inventory = collect_inventory(&configured_models).await;
-        let message = AgentMessage::InventoryUpdate {
-            capabilities: inventory.capabilities,
-            system: inventory.system,
-            runtime: inventory.runtime,
-            capacity: inventory.capacity,
-        };
-        if let Ok(text) = serde_json::to_string(&message) {
-            let _ = inventory_tx.send(Message::Text(text.into()));
+        let mut told: Option<Vec<String>> = None;
+        let mut waits = MODEL_RECHECKS.into_iter();
+        loop {
+            let inventory = collect_inventory(&configured_models).await;
+            let models = inventory.capabilities.models.clone();
+            if is_news(told.as_deref(), &models) {
+                let message = AgentMessage::InventoryUpdate {
+                    capabilities: inventory.capabilities,
+                    system: inventory.system,
+                    runtime: inventory.runtime,
+                    capacity: inventory.capacity,
+                };
+                if let Ok(text) = serde_json::to_string(&message) {
+                    let _ = inventory_tx.send(Message::Text(text.into()));
+                }
+                told = Some(models);
+            }
+            if !recheck_models {
+                break;
+            }
+            tokio::time::sleep(waits.next().unwrap_or(MODEL_RECHECKS[3])).await;
         }
     });
 
@@ -2127,6 +2153,26 @@ async fn upload_output(upload_url: &str, content_type: &str, bytes: Vec<u8>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::deviceauth;
+    use crate::relay_auth::SavedSignIn;
+    use std::path::PathBuf;
+
+    #[test]
+    fn tells_relay_about_models_that_turn_up_later() {
+        let list = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| name.to_string())
+                .collect::<Vec<_>>()
+        };
+        let (none, one, two) = (list(&[]), list(&["a"]), list(&["a", "b"]));
+        assert!(is_news(None, &none));
+        assert!(is_news(Some(&none), &one));
+        assert!(is_news(Some(&one), &two));
+        assert!(is_news(Some(&two), &one));
+        assert!(!is_news(Some(&two), &two));
+        assert!(!is_news(Some(&two), &none));
+    }
 
     #[tokio::test]
     async fn image_cancel_disconnect_and_duplicates_preserve_queued_job_ownership() {
@@ -2466,10 +2512,11 @@ mod tests {
         let device_id = format!("node-plugin-inventory-e2e-{}", std::process::id());
         let config = NodeConfig {
             relay_url: format!("{}/agent", RELAY_HTTP.replace("https", "wss")),
-            auth_path,
+            auth: SavedSignIn::shared(auth_path),
             device_name: "plugin inventory e2e (temporary)".to_string(),
             device_id: device_id.clone(),
             models: Vec::new(),
+            recheck_models: false,
         };
         let app_handle = crate::event_sink::NoopEvents;
         let connected_device_id = device_id.clone();
@@ -2605,10 +2652,11 @@ mod tests {
         let device_id = format!("node-progress-e2e-{}", std::process::id());
         let config = NodeConfig {
             relay_url: format!("{}/agent", RELAY_HTTP.replace("https", "wss")),
-            auth_path: auth_path.clone(),
+            auth: SavedSignIn::shared(auth_path.clone()),
             device_name: "progress e2e (temporary)".to_string(),
             device_id: device_id.clone(),
             models: Vec::new(),
+            recheck_models: false,
         };
 
         let app = crate::event_sink::NoopEvents;

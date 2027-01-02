@@ -641,11 +641,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
-name = "mere-run-node-headless"
-version = "0.2.23"
+name = "mere-run-node-core"
+version = "0.2.27"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "cc",
  "chrono",
  "fs2",
  "futures-util",
@@ -660,6 +661,21 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
+]
+
+[[package]]
+name = "mere-run-node-headless"
+version = "0.2.23"
+dependencies = [
+ "anyhow",
+ "fs2",
+ "futures-util",
+ "libc",
+ "mere-run-node-core",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]

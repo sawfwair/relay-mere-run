@@ -1,12 +1,13 @@
 //! Terminal host for the existing Relay agent. No window, webview, or model API proxy.
-use crate::{
+use anyhow::{anyhow, Context, Result};
+use fs2::FileExt;
+use mere_run_node_core::{
     agent::{self, NodeConfig},
     deviceauth,
     event_sink::NodeEvents,
+    relay_auth::SavedSignIn,
     work_gate::DeviceWorkGate,
 };
-use anyhow::{anyhow, Context, Result};
-use fs2::FileExt;
 use serde_json::{json, Value};
 use std::{
     fs::{self, File, OpenOptions},
@@ -148,7 +149,7 @@ async fn shutdown_signal() -> Result<()> {
 }
 
 pub async fn serve(directory: PathBuf, relay_url: String) -> Result<()> {
-    crate::protocol::declared_hosting_from_env().map_err(|error| anyhow!(error))?;
+    mere_run_node_core::protocol::declared_hosting_from_env().map_err(|error| anyhow!(error))?;
     let _lock = lock(&directory)?;
     // Explicit enrollment is required. Do not silently adopt desktop credentials.
     deviceauth::load_fresh(&directory.join("auth.json")).await?;
@@ -159,10 +160,11 @@ pub async fn serve(directory: PathBuf, relay_url: String) -> Result<()> {
     let events = DaemonEvents::default();
     let config = NodeConfig {
         relay_url,
-        auth_path: directory.join("auth.json"),
+        auth: SavedSignIn::shared(directory.join("auth.json")),
         device_id: device_id(&directory)?,
         device_name: std::env::var("MERERUN_NODE_NAME").unwrap_or_else(|_| "Headless Node".into()),
         models: Vec::new(),
+        recheck_models: false,
     };
     let (stop_tx, stop_rx) = watch::channel(false);
     let mut agent = tokio::spawn(agent::run_agent(
@@ -377,10 +379,11 @@ mod tests {
             events.clone(),
             NodeConfig {
                 relay_url: url,
-                auth_path: auth,
+                auth: SavedSignIn::shared(auth),
                 device_id: "headless-test-node".into(),
                 device_name: "Protocol fixture".into(),
                 models: vec![],
+                recheck_models: false,
             },
             gate.clone(),
             receiver,
@@ -445,10 +448,11 @@ mod tests {
                 events.clone(),
                 NodeConfig {
                     relay_url: url,
-                    auth_path: auth.clone(),
+                    auth: SavedSignIn::shared(auth.clone()),
                     device_id: "rejected-headless-node".into(),
                     device_name: "Rejected fixture".into(),
                     models: vec![],
+                    recheck_models: false,
                 },
                 DeviceWorkGate::default(),
                 receiver,
