@@ -47,7 +47,7 @@ function statusTone(status: string): "ok" | "warn" | "error" | "neutral" {
 }
 
 export function nodePhase(status: Status, control: ControlStatus): "online" | "connecting" | "draining" | "offline" {
-	if (control.phase === "draining") return "draining";
+	if (status.running && control.phase === "draining") return "draining";
 	if (status.connected) return "online";
 	return status.running ? "connecting" : "offline";
 }

@@ -5,8 +5,9 @@ mod linux_startup;
 #[cfg(target_os = "macos")]
 mod sparkle;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, Runtime, State, WindowEvent};
 use tokio::sync::watch;
@@ -26,6 +27,10 @@ impl event_sink::NodeEvents for WindowEvents {
 }
 
 const DEFAULT_RELAY_URL: &str = "wss://relay.mere.run/agent";
+
+/// How long signing out waits for work to stop. The agent gives jobs two
+/// seconds to cancel before it drops them.
+const SIGN_OUT_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, serde::Deserialize)]
 struct FleetSnapshot {
@@ -110,6 +115,44 @@ async fn relay_request<R: Runtime>(
 struct NodeState {
     stop_tx: Mutex<Option<watch::Sender<bool>>>,
     running: Mutex<bool>,
+}
+
+impl NodeState {
+    /// Tell the agent to stop, which cancels any work it still has.
+    fn signal_stop(&self) -> Option<watch::Sender<bool>> {
+        let agent = self.stop_tx.lock().unwrap().take()?;
+        let _ = agent.send(true);
+        Some(agent)
+    }
+
+    /// Let the current job finish, then stop the agent.
+    async fn stop_after_current_work(&self, work_gate: &work_gate::DeviceWorkGate) {
+        work_gate.begin_drain();
+        work_gate.wait_until_drained().await;
+        self.signal_stop();
+    }
+
+    /// Cancel the current job, stop the agent, and forget the saved sign-in.
+    /// The sign-in goes even if the agent is still stopping after `limit`.
+    async fn stop_and_sign_out(
+        &self,
+        work_gate: &work_gate::DeviceWorkGate,
+        auth_path: &Path,
+        limit: Duration,
+    ) {
+        work_gate.begin_drain();
+        let agent = self.signal_stop();
+        let stopped = async {
+            work_gate.wait_until_drained().await;
+            // The agent renews the saved sign-in while it runs. Wait for it to
+            // drop its end of the signal so it can't write the file back.
+            if let Some(agent) = agent {
+                agent.closed().await;
+            }
+        };
+        let _ = tokio::time::timeout(limit, stopped).await;
+        deviceauth::clear(auth_path);
+    }
 }
 
 /// Where the brokered token is persisted (per-OS app config dir).
@@ -211,9 +254,19 @@ async fn sign_out(
     state: State<'_, NodeState>,
     work_gate: State<'_, work_gate::DeviceWorkGate>,
 ) -> Result<(), String> {
-    force_stop_node(app.clone(), state, work_gate).await?;
     let path = token_path(&app)?;
-    deviceauth::clear(&path);
+    let _ = app.emit(
+        "node:control-status",
+        serde_json::json!({
+            "running": true,
+            "phase": "draining",
+            "message": "Canceling active work and signing out",
+            "accepting": false
+        }),
+    );
+    state
+        .stop_and_sign_out(&work_gate, &path, SIGN_OUT_WAIT)
+        .await;
     config::remove_legacy_direct_executor_state(&app)?;
     Ok(())
 }
@@ -263,7 +316,7 @@ async fn start_node(
 
     let app_for_task = app.clone();
     let work_gate = app.state::<work_gate::DeviceWorkGate>().inner().clone();
-    work_gate.resume();
+    resume_node(app.clone(), app.state());
     tauri::async_runtime::spawn(async move {
         agent::run_agent(WindowEvents(app_for_task.clone()), config, work_gate, rx).await;
         if let Some(st) = app_for_task.try_state::<NodeState>() {
@@ -284,7 +337,6 @@ async fn stop_node(
     state: State<'_, NodeState>,
     work_gate: State<'_, work_gate::DeviceWorkGate>,
 ) -> Result<(), String> {
-    work_gate.begin_drain();
     let _ = app.emit(
         "node:control-status",
         serde_json::json!({
@@ -294,36 +346,7 @@ async fn stop_node(
             "accepting": false
         }),
     );
-    let barrier = work_gate
-        .acquire("node-control", "stop-after-current")
-        .await;
-    if let Some(tx) = state.stop_tx.lock().unwrap().take() {
-        let _ = tx.send(true);
-    }
-    drop(barrier);
-    Ok(())
-}
-
-async fn force_stop_node(
-    app: AppHandle,
-    state: State<'_, NodeState>,
-    work_gate: State<'_, work_gate::DeviceWorkGate>,
-) -> Result<(), String> {
-    work_gate.begin_drain();
-    let _ = app.emit(
-        "node:control-status",
-        serde_json::json!({
-            "running": true,
-            "phase": "draining",
-            "message": "Canceling active work and signing out",
-            "accepting": false
-        }),
-    );
-    if let Some(tx) = state.stop_tx.lock().unwrap().take() {
-        let _ = tx.send(true);
-    }
-    let barrier = work_gate.acquire("node-control", "force-stop").await;
-    drop(barrier);
+    state.stop_after_current_work(&work_gate).await;
     Ok(())
 }
 
@@ -583,5 +606,118 @@ mod tests {
         };
 
         assert_eq!(activity_epoch_seconds(&activity), 1_784_577_900);
+    }
+
+    /// A node whose agent is running, and the agent's end of the stop signal.
+    fn running_node() -> (NodeState, watch::Receiver<bool>) {
+        let (tx, rx) = watch::channel(false);
+        let state = NodeState::default();
+        *state.stop_tx.lock().unwrap() = Some(tx);
+        (state, rx)
+    }
+
+    fn save_sign_in(path: &Path) {
+        let tokens = serde_json::from_value(serde_json::json!({ "access_token": "test" }))
+            .expect("token set");
+        deviceauth::save(path, &tokens).expect("save sign-in");
+    }
+
+    fn saved_sign_in(label: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "mere-run-node-sign-out-{}-{label}.json",
+            std::process::id()
+        ));
+        save_sign_in(&path);
+        path
+    }
+
+    #[tokio::test]
+    async fn stopping_an_idle_node_signals_the_agent() {
+        let gate = work_gate::DeviceWorkGate::default();
+        let (state, agent) = running_node();
+
+        tokio::time::timeout(Duration::from_secs(5), state.stop_after_current_work(&gate))
+            .await
+            .expect("stop returns on an idle node");
+        assert!(*agent.borrow());
+        assert!(!gate.is_accepting());
+    }
+
+    #[tokio::test]
+    async fn stopping_during_a_job_lets_it_finish_first() {
+        let gate = work_gate::DeviceWorkGate::default();
+        let job = gate.acquire("relay", "job-1").await;
+        let (state, agent) = running_node();
+
+        let stop = state.stop_after_current_work(&gate);
+        tokio::pin!(stop);
+        tokio::time::timeout(Duration::from_millis(50), &mut stop)
+            .await
+            .expect_err("stop waits for the job");
+        assert!(!*agent.borrow(), "the job must not be cancelled");
+        assert!(!gate.is_accepting(), "no new job may start");
+
+        drop(job);
+        tokio::time::timeout(Duration::from_secs(5), stop)
+            .await
+            .expect("stop returns once the job ends");
+        assert!(*agent.borrow());
+    }
+
+    #[tokio::test]
+    async fn signing_out_cancels_the_job_and_clears_the_sign_in() {
+        let gate = work_gate::DeviceWorkGate::default();
+        let job = gate.acquire("relay", "job-1").await;
+        let (state, mut agent) = running_node();
+        let path = saved_sign_in("job");
+        let renewed = path.clone();
+        let shutdown = tokio::spawn(async move {
+            agent.changed().await.expect("stop signal");
+            drop(job);
+            // A renewal that was already under way saves before the agent ends.
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            save_sign_in(&renewed);
+            drop(agent);
+        });
+
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            state.stop_and_sign_out(&gate, &path, Duration::from_secs(5)),
+        )
+        .await
+        .expect("sign-out returns");
+        assert!(shutdown.is_finished(), "sign-out waits for the agent");
+        assert!(!path.exists(), "the saved sign-in is cleared");
+    }
+
+    #[tokio::test]
+    async fn signing_out_clears_the_sign_in_when_work_will_not_stop() {
+        let gate = work_gate::DeviceWorkGate::default();
+        let _stuck_job = gate.acquire("relay", "job-1").await;
+        let (state, agent) = running_node();
+        let path = saved_sign_in("stuck");
+
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            state.stop_and_sign_out(&gate, &path, Duration::from_millis(50)),
+        )
+        .await
+        .expect("sign-out gives up on stuck work");
+        assert!(*agent.borrow());
+        assert!(!path.exists(), "the saved sign-in is cleared");
+    }
+
+    #[tokio::test]
+    async fn signing_out_of_a_stopped_node_clears_the_sign_in() {
+        let gate = work_gate::DeviceWorkGate::default();
+        let path = saved_sign_in("stopped");
+
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            NodeState::default().stop_and_sign_out(&gate, &path, Duration::from_secs(5)),
+        )
+        .await
+        .expect("sign-out returns");
+        assert!(!path.exists(), "the saved sign-in is cleared");
     }
 }
