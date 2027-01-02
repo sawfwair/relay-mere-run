@@ -44,8 +44,9 @@ Sparkle archive. The script checks its SHA-256 before extracting it.
 ## What the release script publishes
 
 Advance the version in `node/package.json`, `node/src-tauri/tauri.conf.json`,
-`node/src-tauri/Cargo.toml`, and its lockfile for each release. Run releases one
-at a time against a given bucket.
+`node/src-tauri/Cargo.toml`, and `node/src-tauri/core/Cargo.toml` for each
+release, and in the lockfiles in `node/src-tauri` and `node/headless`. Run
+releases one at a time against a given bucket.
 
 1. Verify the existing appcast against the signing key and check that the new
    version is higher.

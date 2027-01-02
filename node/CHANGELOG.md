@@ -1,5 +1,14 @@
 # mere.run Node changelog
 
+## 0.2.28 - 2027-01-02
+
+- Fix Stop and signing out, which never finished. Stop now lets the current job
+  end, then stops the node. Signing out cancels the current job, waits at most
+  five seconds for it, and then removes the saved sign-in.
+- Show "stopped" instead of "draining" after the node stops.
+- End the short `mere.run` checks that could keep running after the node
+  stopped.
+
 ## 0.2.27 - 2027-01-01
 
 - Fix a crash on macOS while the app made a video from its takes, such as a shot
