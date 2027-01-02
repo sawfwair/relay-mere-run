@@ -1,5 +1,11 @@
 # mere.run Node changelog
 
+## 0.2.27 - 2027-01-01
+
+- Fix a crash on macOS while the app made a video from its takes, such as a shot
+  of people talking. It could happen in the first frames and end the app.
+- Update `zbus` to address RUSTSEC-2026-0752.
+
 ## 0.2.26 - 2026-12-30
 
 - Film people who talk. Each speaker gets a close-up of their own, filmed with
