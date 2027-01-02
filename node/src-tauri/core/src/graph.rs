@@ -77,6 +77,7 @@ pub async fn probe() -> Option<GraphWorkerCapabilities> {
     let binary = mererun::resolve_mere_run_binary().await;
     let output = Command::new(&binary)
         .args(["graph", "worker", "probe", "--json"])
+        .kill_on_drop(true)
         .output()
         .await
         .ok()?;
@@ -87,6 +88,7 @@ pub async fn probe() -> Option<GraphWorkerCapabilities> {
         serde_json::from_slice::<GraphWorkerCapabilities>(&output.stdout).ok()?;
     capabilities.catalog = match Command::new(&binary)
         .args(["graph", "catalog", "--json"])
+        .kill_on_drop(true)
         .output()
         .await
     {
